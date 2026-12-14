@@ -441,6 +441,9 @@ const selectPlaylistByIdStmt = db.prepare<[string], PlaylistWithMembersRow>(`
   FROM playlists AS p
   WHERE p.id = ?
 `);
+const selectPlaylistNameStmt = db.prepare<[string], Pick<PlaylistsRow, "name">>(
+  "SELECT name FROM playlists WHERE id = ?",
+);
 const selectAllTracksStmt = db.prepare<[], PlaylistTracksRow>(
   "SELECT * FROM playlist_tracks ORDER BY playlist_id, position",
 );
@@ -1250,6 +1253,12 @@ export const flowPlaylistConfig = {
       : [];
     const tracks = selectTracksByPlaylistStmt.all(id).map(rowToTrack);
     return rowToStaticPlaylist(row, members, tracks);
+  },
+
+  getStaticPlaylistName(playlistId: string) {
+    const id = String(playlistId || "").trim();
+    if (!id) return null;
+    return selectPlaylistNameStmt.get(id)?.name ?? null;
   },
 
   getStaticPlaylistForUser(user: AccessUser, playlistId: string) {
