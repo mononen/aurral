@@ -538,6 +538,24 @@ setup, Aurral does not require a credential for these routes.
 | ------ | -------------------------- | ------------------- |
 | `POST` | `/api/onboarding/complete` | Complete onboarding |
 
+## Blend
+
+Aurral prepares Library files for Blend transitions with a GPU worker. Clients
+check for the `automix` feature first.
+
+| Method | Path                                    | Purpose                                                                                                        |
+| ------ | --------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `GET`  | `/api/mix/tracks/:albumId/:trackId`     | Read a track's mix analysis and stem URLs. Returns `status` `ready` or `pending`                               |
+| `GET`  | `/api/mix/stems/:mediaFileId/:stem`     | Stream a `vocals` or `drums` stem. Supports `Range` and a stream `?token=`                                     |
+| `GET`  | `/api/mix/worker/jobs`                  | List files that need analysis for `analyzerVersion`, up to `limit` (1 to 50). Admins only                      |
+| `GET`  | `/api/mix/worker/source/:mediaFileId`   | Download the original file for analysis. Admins only                                                           |
+| `PUT`  | `/api/mix/worker/assets/:mediaFileId`   | Upload `analysis`, `codec` and both stems as multipart, up to 300 MB. `409` when the file changed. Admins only |
+| `POST` | `/api/mix/worker/failures/:mediaFileId` | Record a failed analysis with `analyzerVersion` and `error`. A file stops listing after three. Admins only     |
+
+When `status` is `ready`, `analysis` follows `lib/automix/analysis.ts` and
+`stems` is `null` or holds `codec`, `vocalsUrl` and `drumsUrl`, relative to the
+API base.
+
 ## Files and images
 
 | Method | Path                         | Purpose                                                                          |

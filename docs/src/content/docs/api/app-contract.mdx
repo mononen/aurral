@@ -112,6 +112,12 @@ The shared schema is in `lib/smartPlaylist.ts`. Playlist status reports a
 synced static playlist with provider `smart`. Clients can use the existing
 playlist sync endpoint to refresh it.
 
+The `automix` feature adds Blend transitions. `GET /api/mix/tracks/:albumId/:trackId`
+returns `status` `ready` with the track's `analysis` and optional `stems`, or
+`pending` until the mix worker has prepared the file. Stems stream from
+`/api/mix/stems/:mediaFileId/:stem`, and accept a stream `?token=`. See
+[Blend](/api/endpoints/#blend).
+
 The registry is `lib/apiContract.ts`. A capability change updates that
 registry and this reference. The response checks in `.tests/api/` pin the fields
 below through HTTP requests.

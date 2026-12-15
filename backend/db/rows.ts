@@ -504,6 +504,20 @@ export interface MetadataResponseCacheRow {
   fields_json: string | null;
 }
 
+export interface MixAssetsRow {
+  media_file_id: number;
+  path: string;
+  size: number;
+  mtime_ms: number | null;
+  analyzer_version: string;
+  status: string;
+  attempts: number;
+  error: string | null;
+  analysis_json: string | null;
+  stem_codec: string | null;
+  updated_at: number;
+}
+
 export interface MusicbrainzArtistMbidCacheRow {
   artist_name_key: string | null;
   mbid: string | null;

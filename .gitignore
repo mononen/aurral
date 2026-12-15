@@ -32,3 +32,4 @@ coverage/
 /desktop/.data/
 /desktop/build/
 /desktop/release/
+.tickets/

@@ -1786,6 +1786,23 @@ const indexSmartPlaylists: Migration = (db) => {
   `);
 };
 
+const storeMixAssets: Migration = (db) =>
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS mix_assets (
+      media_file_id INTEGER PRIMARY KEY NOT NULL REFERENCES library_media_files(id) ON DELETE CASCADE,
+      path TEXT NOT NULL,
+      size INTEGER NOT NULL,
+      mtime_ms INTEGER,
+      analyzer_version TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('ready','failed')),
+      attempts INTEGER NOT NULL DEFAULT 0,
+      error TEXT,
+      analysis_json TEXT,
+      stem_codec TEXT CHECK (stem_codec IN ('aac','flac')),
+      updated_at INTEGER NOT NULL
+    );
+  `);
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1860,6 +1877,7 @@ export const migrations: Migration[] = [
   storeAudioProfiles,
   smartOrganizePlaylists,
   indexSmartPlaylists,
+  storeMixAssets,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

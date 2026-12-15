@@ -20,6 +20,7 @@ import lidarrFeed from "./lidarrFeed.ts";
 import logs from "./logs.ts";
 import lounge from "./lounge.ts";
 import mcp from "./mcp.ts";
+import mix from "./mix.ts";
 import onboarding from "./onboarding.ts";
 import lyrics from "./lyrics.ts";
 import playEvents from "./playEvents.ts";
@@ -61,6 +62,7 @@ export const api = new Hono<AppEnv>()
     c.req.header("content-type")?.includes("json") ? jsonBodyLimit(c, next) : next(),
   )
   .route("/", libraryStreams)
+  .route("/", mix)
   .route("/", library)
   .route("/", requests)
   .route("/", playlistStreams)
