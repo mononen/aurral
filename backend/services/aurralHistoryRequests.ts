@@ -131,7 +131,7 @@ const canViewPlaylistActivity = (
   if (!id || id === "library") return true;
   const flow = flowPlaylistConfig.getFlow(id);
   if (flow) return flowPlaylistConfig.canUserAccessFlow(user, flow);
-  const playlist = flowPlaylistConfig.getStaticPlaylist(id);
+  const playlist = flowPlaylistConfig.getStaticPlaylistDetails(id);
   return playlist ? flowPlaylistConfig.canUserAccessStaticPlaylist(user, playlist) : false;
 };
 
@@ -173,7 +173,9 @@ const toPendingPlaylistImportEntry = (
     kind: "playlist_import",
     ...pendingImportStateFields(row.state === "running", playlistName),
     subtitle: formatPendingPlaylistSubtitle(payload, trackCount),
-    href: flowPlaylistConfig.getStaticPlaylist(playlistId) ? buildPlaylistHref(playlistId) : null,
+    href: flowPlaylistConfig.getStaticPlaylistDetails(playlistId)
+      ? buildPlaylistHref(playlistId)
+      : null,
     metadata: {
       operationId: row.id,
       playlistId,
@@ -377,7 +379,7 @@ export interface AlbumGrab {
 export type ActivityCause = DownloadCause & { name: string | null; syncedFrom: string | null };
 
 const resolvePlaylistSyncedFrom = (
-  playlist: ReturnType<typeof flowPlaylistConfig.getStaticPlaylist>,
+  playlist: ReturnType<typeof flowPlaylistConfig.getStaticPlaylistDetails>,
 ) => {
   const source = playlist?.importSource;
   if (!source?.syncEnabled) return null;
@@ -388,7 +390,7 @@ const resolvePlaylistSyncedFrom = (
 const causeDescriber = () => {
   const playlists = new Map<string, Pick<ActivityCause, "name" | "syncedFrom">>();
   const describePlaylist = (id: string) => {
-    const playlist = flowPlaylistConfig.getStaticPlaylist(id);
+    const playlist = flowPlaylistConfig.getStaticPlaylistDetails(id);
     return {
       name: playlist?.name ?? flowPlaylistConfig.getFlow(id)?.name ?? null,
       syncedFrom: resolvePlaylistSyncedFrom(playlist),

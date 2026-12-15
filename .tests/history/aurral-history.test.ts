@@ -428,17 +428,16 @@ test("Activity names a large playlist's queued tracks without reading its trackl
   const jobIds = Array.from({ length: 20 }, (_, index) =>
     downloadTracker.addJob({ artistName: "Artist", trackName: `Song ${index}` }, playlist.id),
   );
+  const admin = { id: 1, username: "admin", role: "admin" } as RequestUser;
   const getStaticPlaylist = vi.spyOn(flowPlaylistConfig, "getStaticPlaylist");
   try {
-    const entries = await getAurralHistoryRequests();
+    const entries = await getAurralHistoryRequests(admin);
     for (const jobId of jobIds) {
       const entry = entries.find((item) => item.jobId === jobId);
       assert.equal(entry?.subtitle, "Artist · Full Library");
+      assert.equal(entry?.canControl, true);
     }
-    assert.ok(
-      getStaticPlaylist.mock.calls.length <= 1,
-      `${getStaticPlaylist.mock.calls.length} reads`,
-    );
+    assert.equal(getStaticPlaylist.mock.calls.length, 0);
   } finally {
     getStaticPlaylist.mockRestore();
   }

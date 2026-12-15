@@ -637,6 +637,15 @@ function rowToTrack(row: PlaylistTracksRow): PlaylistTrack & { membershipId: str
   };
 }
 
+function playlistMemberIds(row: PlaylistWithMembersRow) {
+  const parsedMembers = parseJson(row.members_json);
+  return Array.isArray(parsedMembers)
+    ? parsedMembers.filter(
+        (userId): userId is number => typeof userId === "number" && Number.isSafeInteger(userId),
+      )
+    : [];
+}
+
 function rowToStaticPlaylist(
   row: PlaylistsRow,
   memberUserIds: number[],
@@ -1189,15 +1198,9 @@ export const flowPlaylistConfig = {
       if (list) list.push(mapped);
       else tracksByPlaylist.set(track.playlist_id, [mapped]);
     }
-    cachedStaticPlaylists = rows.map((row) => {
-      const parsedMembers = parseJson(row.members_json);
-      const members = Array.isArray(parsedMembers)
-        ? parsedMembers.filter(
-            (id): id is number => typeof id === "number" && Number.isSafeInteger(id),
-          )
-        : [];
-      return rowToStaticPlaylist(row, members, tracksByPlaylist.get(row.id || "") ?? []);
-    });
+    cachedStaticPlaylists = rows.map((row) =>
+      rowToStaticPlaylist(row, playlistMemberIds(row), tracksByPlaylist.get(row.id || "") ?? []),
+    );
     return cachedStaticPlaylists;
   },
 
@@ -1245,14 +1248,16 @@ export const flowPlaylistConfig = {
     }
     const row = selectPlaylistByIdStmt.get(id);
     if (!row) return null;
-    const parsedMembers = parseJson(row.members_json);
-    const members = Array.isArray(parsedMembers)
-      ? parsedMembers.filter(
-          (userId): userId is number => typeof userId === "number" && Number.isSafeInteger(userId),
-        )
-      : [];
     const tracks = selectTracksByPlaylistStmt.all(id).map(rowToTrack);
-    return rowToStaticPlaylist(row, members, tracks);
+    return rowToStaticPlaylist(row, playlistMemberIds(row), tracks);
+  },
+
+  // Name, owner, members and import source, without the tracklist.
+  getStaticPlaylistDetails(playlistId: string) {
+    const id = String(playlistId || "").trim();
+    if (!id) return null;
+    const row = selectPlaylistByIdStmt.get(id);
+    return row ? rowToStaticPlaylist(row, playlistMemberIds(row), []) : null;
   },
 
   getStaticPlaylistName(playlistId: string) {

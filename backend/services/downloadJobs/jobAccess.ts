@@ -16,7 +16,7 @@ export const canAccessPlaylistType = (
   if (flow) {
     return flowPlaylistConfig.canUserAccessFlow(user, flow);
   }
-  const staticPlaylist = flowPlaylistConfig.getStaticPlaylist(key);
+  const staticPlaylist = flowPlaylistConfig.getStaticPlaylistDetails(key);
   if (staticPlaylist) {
     return flowPlaylistConfig.canUserAccessStaticPlaylist(user, staticPlaylist);
   }
