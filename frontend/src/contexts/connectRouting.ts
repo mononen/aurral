@@ -53,6 +53,8 @@ type RoutingInput = {
     smartRepeat: AudioQueueValue["smartRepeat"];
     autoplayEnabled: boolean;
     levelingEnabled: boolean;
+    blendAvailable: boolean;
+    blendEnabled: boolean;
     queueElsewhere: AudioQueueValue["queueElsewhere"];
   };
   sendCommandTo: (
@@ -166,6 +168,8 @@ function buildRemoteAudioQueueValue(
     smartRepeat: null,
     autoplayEnabled: view.autoplayEnabled,
     levelingEnabled: localState.levelingEnabled,
+    blendAvailable: localState.blendAvailable,
+    blendEnabled: localState.blendEnabled,
     matchesSource,
     queueElsewhere: localState.queueElsewhere,
   };
@@ -542,6 +546,7 @@ export function useRoutedAudioValues(input: RoutingInput) {
       toggleRepeat,
       setAutoplayEnabled,
       setLevelingEnabled: localActions.setLevelingEnabled,
+      setBlendEnabled: localActions.setBlendEnabled,
       startRadio,
       startLibraryQueue,
       playQueue,

@@ -13,6 +13,7 @@ import {
   AUTOPLAY_SOURCE,
   getUpcomingTracks,
   isAutoplayEntry,
+  mixOptions,
   radioSeedFor,
   initialQueueState,
   normalizeQueueTrack,
@@ -93,6 +94,7 @@ const POSITION_SAVE_MS = 5000;
 const REMOTE_SAVE_MS = 30000;
 const AUTOPLAY_KEY = "aurral.player.autoplay";
 const LEVELING_KEY = "aurral.player.leveling";
+const BLEND_KEY = "aurral.player.blend";
 const RADIO_REFILL_AT = 2;
 const AUTOPLAY_SEED_TRACKS = 5;
 const RADIO_EXCLUDE_LIMIT = 500;
@@ -202,6 +204,14 @@ function readFlag(key: string) {
     return window.localStorage.getItem(key) !== "false";
   } catch {
     return true;
+  }
+}
+
+function readBlendFlag() {
+  try {
+    return window.localStorage.getItem(BLEND_KEY) === "true";
+  } catch {
+    return false;
   }
 }
 
@@ -566,6 +576,10 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   } = useRendererVolume();
   const [autoplayEnabled, setAutoplayState] = useState(() => readFlag(AUTOPLAY_KEY));
   const [levelingEnabled, setLevelingState] = useState(() => readFlag(LEVELING_KEY));
+  const [blendStored, setBlendState] = useState(readBlendFlag);
+  const blendAvailable = desktop !== null && hasFeature("automix");
+  const blendEnabled = blendAvailable && blendStored;
+  const blendRef = useRef(blendEnabled);
   const autoplayRef = useRef(autoplayEnabled);
   const refillRef = useRef<{ entryId: string; queue: QueueEntry[] } | null>(null);
   const radioRequestRef = useRef(0);
@@ -620,10 +634,18 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       const signature = trackSignature(s, track);
       if (loadedSignatureRef.current === signature) return;
       loadedSignatureRef.current = signature;
-      const startAt = consumeResumePosition(track.entryId);
+      const { startAt, transition } = mixOptions(
+        s,
+        track,
+        trackAt(s, playbackIndex + 1),
+        flac,
+        blendRef.current,
+        consumeResumePosition(track.entryId),
+      );
       engine.load({
         src,
         duration: (track.durationMs ?? 0) / 1000,
+        transition,
         canTranscode: hasFeature("streamTranscoding"),
         isPreview: track.isPreview,
         autoplay,
@@ -754,6 +776,18 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   ]);
 
   useEffect(() => {
+    blendRef.current = blendEnabled;
+  }, [blendEnabled]);
+
+  useEffect(() => {
+    const track = trackAt(state, state.currentIndex);
+    const next = trackAt(state, state.currentIndex + 1);
+    engine.checkTransition(
+      track ? mixOptions(state, track, next, false, blendEnabled, 0).transition?.src : undefined,
+    );
+  }, [blendEnabled, engine, state]);
+
+  useEffect(() => {
     engine.setSmartRepeat(
       hasFeature("smartRepeat") &&
         state.repeatMode === "smart" &&
@@ -774,6 +808,11 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   const setLevelingEnabled = useCallback((enabled: boolean) => {
     setLevelingState(enabled);
     writeFlag(LEVELING_KEY, enabled);
+  }, []);
+
+  const setBlendEnabled = useCallback((enabled: boolean) => {
+    setBlendState(enabled);
+    writeFlag(BLEND_KEY, enabled);
   }, []);
 
   const setShuffleEnabled = useCallback(
@@ -1912,6 +1951,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       toggleRepeat,
       setAutoplayEnabled,
       setLevelingEnabled,
+      setBlendEnabled,
       startRadio,
       startLibraryQueue,
       playQueue,
@@ -1945,6 +1985,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       reorderUpcoming,
       seek,
       setAutoplayEnabled,
+      setBlendEnabled,
       setLevelingEnabled,
       setMuted,
       setShuffleEnabled,
@@ -1991,6 +2032,8 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       repeatMode: state.repeatMode,
       autoplayEnabled,
       levelingEnabled,
+      blendAvailable,
+      blendEnabled,
       queueElsewhere,
     }),
     [
@@ -2002,6 +2045,8 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       state.preview,
       autoplayEnabled,
       currentTrack,
+      blendAvailable,
+      blendEnabled,
       hydratedOwner,
       isActive,
       levelingEnabled,

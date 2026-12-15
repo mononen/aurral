@@ -5,7 +5,7 @@ declare const navigator: Navigator & { audioSession?: { type: string } };
 
 const trackStream = /\/(?:library\/(?:file-)?stream|playlists\/stream)\//;
 
-function createPlaybackContext() {
+export function createPlaybackContext() {
   const session = navigator.audioSession;
   if (session?.type === "auto") session.type = "playback";
   return new AudioContext();
@@ -33,8 +33,9 @@ export async function prepareRepeat(src: string, signal: AbortSignal, canTransco
     signal.addEventListener("abort", close, { once: true });
     const [graph] = await Promise.all([loadGraph(url, signal), context.resume()]);
     if (!graph || signal.aborted) return null;
-    const buffer = await decodeTrack(context, src, signal, canTranscode);
-    if (!buffer) return null;
+    const decoded = await decodeTrack(context, src, signal, canTranscode);
+    if (!decoded) return null;
+    const { buffer } = decoded;
     let previous = -1;
     for (const { start } of graph.beats) {
       if (start < 0 || start <= previous || start >= buffer.duration) return null;
@@ -94,10 +95,12 @@ export async function decodeTrack(
   }
 
   try {
-    return await decode(src, retry);
+    const buffer = await decode(src, retry);
+    return buffer && { buffer, transcoded: false };
   } catch (error) {
     if (!retry || signal.aborted) throw error;
     url.searchParams.set("format", "mp3");
-    return decode(url.href, false);
+    const buffer = await decode(url.href, false);
+    return buffer && { buffer, transcoded: true };
   }
 }

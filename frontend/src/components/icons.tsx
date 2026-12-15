@@ -43,6 +43,7 @@ export const AudioWaveform = createIcon(icons.Waves);
 export const Ban = createIcon(icons.SlashCircle01);
 export const Bell = createIcon(icons.Bell01);
 export const BellRinging = createIcon(icons.BellRinging04);
+export const Blend = createIcon(icons.IntersectCircle);
 export const Check = createIcon(icons.Check);
 export const CheckCircle = createIcon(icons.CheckCircle);
 export const ChevronDown = createIcon(icons.ChevronDown);

@@ -69,6 +69,7 @@ export type AudioQueueActionsValue = Pick<
   | "toggleRepeat"
   | "setAutoplayEnabled"
   | "setLevelingEnabled"
+  | "setBlendEnabled"
   | "startRadio"
   | "startLibraryQueue"
   | "playQueue"
@@ -126,6 +127,9 @@ export type AudioQueueValue = {
   setAutoplayEnabled: (enabled: boolean) => void;
   levelingEnabled: boolean;
   setLevelingEnabled: (enabled: boolean) => void;
+  blendAvailable: boolean;
+  blendEnabled: boolean;
+  setBlendEnabled: (enabled: boolean) => void;
   startRadio: (
     seed: RadioSeed,
     options: { label: string; first?: QueueTrackInput | null },

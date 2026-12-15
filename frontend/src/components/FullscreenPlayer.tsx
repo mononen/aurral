@@ -1,3 +1,4 @@
+import PlayerBlendButton from "./PlayerBlendButton.tsx";
 import PlayerShuffleButton from "./PlayerShuffleButton.tsx";
 import { SmartPlaybackIcon } from "./SmartPlaybackIcon.tsx";
 import { RepeatIcon, repeatLabels } from "./RepeatIcon.tsx";
@@ -275,6 +276,7 @@ function StageControls({ compact = false }: { compact?: boolean }) {
         <SkipForward aria-hidden="true" />
       </button>
       {compact ? null : <StageRepeatButton repeatMode={repeatMode} onToggle={toggleRepeat} />}
+      {compact ? null : <PlayerBlendButton />}
     </div>
   );
 }

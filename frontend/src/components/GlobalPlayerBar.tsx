@@ -1,3 +1,4 @@
+import PlayerBlendButton from "./PlayerBlendButton.tsx";
 import PlayerShuffleButton from "./PlayerShuffleButton.tsx";
 import { RepeatIcon, repeatLabels } from "./RepeatIcon.tsx";
 import type { RepeatMode } from "../utils/audioQueue.ts";
@@ -723,6 +724,7 @@ function NowPlayingSheetControls({
       >
         <RepeatIcon mode={repeatMode} />
       </button>
+      <PlayerBlendButton />
     </div>
   );
 }
@@ -1235,6 +1237,7 @@ function DesktopPlayerControls({
       >
         <RepeatIcon mode={repeatMode} className="artist-icon-sm" />
       </TooltipButton>
+      <PlayerBlendButton desktop />
       <span className="global-player__save-slot">
         <DesktopPlayerSaveOrFavorite
           isPreview={isPreview}

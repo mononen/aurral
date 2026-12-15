@@ -64,6 +64,17 @@ test("Smart Repeat retries undecodable audio as MP3 without changing the analysi
   );
 });
 
+test("decodeTrack reports whether the buffer came from the MP3 retry", async () => {
+  const { decode, context } = audio();
+  const signal = new AbortController().signal;
+  vi.stubGlobal("fetch", async () => new Response("audio"));
+  assert.equal((await decodeTrack(context, src, signal, true))?.transcoded, false);
+  decode.mockRejectedValueOnce(new DOMException("Bad audio", "EncodingError"));
+  assert.equal((await decodeTrack(context, src, signal, true))?.transcoded, true);
+  decode.mockRejectedValueOnce(new DOMException("Bad audio", "EncodingError"));
+  await assert.rejects(decodeTrack(context, src + "&format=flac", signal, true));
+});
+
 test("an older server never receives a transcode request and access errors are not retried", async () => {
   const { context, decode } = audio();
   const signal = new AbortController().signal;

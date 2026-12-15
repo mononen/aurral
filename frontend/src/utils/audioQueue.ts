@@ -6,6 +6,7 @@ import {
   resolveApiPath,
   resolveAuthenticatedApiAssetUrl,
 } from "./api/core.ts";
+import type { Transition } from "./blendPlayback.ts";
 import type { libraryRadioClient } from "./api/clients/libraryRadio.ts";
 import type { libraryTracksClient } from "./api/clients/libraryTracks.ts";
 import { isPlaylistPreview, type PlaylistTrackStatus } from "./trackAvailability.ts";
@@ -66,6 +67,36 @@ export function repeatsTrack(mode: RepeatMode) {
 
 export function trackEnded(mode: RepeatMode) {
   return repeatsTrack(mode) ? "REPLAY" : "NEXT";
+}
+
+function mixRef(track: QueueEntry | null) {
+  if (track?.libraryAlbumId == null || track.libraryTrackId == null) return null;
+  return { albumId: String(track.libraryAlbumId), trackId: String(track.libraryTrackId) };
+}
+
+/** Blend only runs on a natural track end of a full library track, so previews and repeats never blend. */
+export function mixOptions(
+  state: Pick<QueueState, "preview" | "repeatMode">,
+  track: QueueEntry,
+  next: QueueEntry | null,
+  flac: boolean,
+  blend: boolean,
+  resume: number,
+): { startAt: number; transition: Transition | null } {
+  const current = mixRef(track);
+  const following = mixRef(next);
+  if (
+    !blend ||
+    flac ||
+    state.preview ||
+    repeatsTrack(state.repeatMode) ||
+    !next?.src ||
+    !current ||
+    !following
+  ) {
+    return { startAt: resume, transition: null };
+  }
+  return { startAt: resume, transition: { src: next.src, current, next: following } };
 }
 
 export type QueueTrackInput = {
