@@ -5,7 +5,7 @@ import {
   normalizeQueueTrack,
   type QueueEntry,
 } from "../../frontend/src/utils/audioQueue.ts";
-import { addBands, mixLayers } from "../../frontend/src/utils/blendRender.ts";
+import { addBands, limitPeaks, mixLayers } from "../../frontend/src/utils/blendRender.ts";
 
 const entry = (id: number, patch: Partial<QueueEntry> = {}): QueueEntry => ({
   ...normalizeQueueTrack({
@@ -108,4 +108,26 @@ test("band split passes lows and highs through their own gain and sums the decks
     1,
   );
   assert.ok(Math.abs(muted[0]?.[frames - 1] ?? 1) < 0.01);
+});
+
+test("limitPeaks keeps a summed overlap under full scale without touching quiet audio", () => {
+  const sampleRate = 48000;
+  const frames = sampleRate;
+  const tone = (amplitude: number) =>
+    Float32Array.from(
+      { length: frames },
+      (_, i) => amplitude * Math.sin((2 * Math.PI * 440 * i) / sampleRate),
+    );
+  const loud = [tone(1), tone(1)];
+  for (const channel of loud)
+    for (let i = 20000; i < 24000; i++) channel[i] = (channel[i] ?? 0) * 2.1;
+  limitPeaks(loud, sampleRate);
+  const peak = Math.max(...loud.flatMap((channel) => Array.from(channel, Math.abs)));
+  assert.ok(peak <= 0.981, `peak ${peak}`);
+  assert.ok(Math.abs(loud[0]?.[100] ?? 0) > 0);
+
+  const quiet = [tone(0.5), tone(0.5)];
+  const before = quiet.map((channel) => channel.slice());
+  limitPeaks(quiet, sampleRate);
+  assert.deepEqual(quiet, before);
 });

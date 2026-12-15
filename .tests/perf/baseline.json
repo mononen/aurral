@@ -55,6 +55,14 @@
     "bytes": 68,
     "scans": []
   },
+  "mix info": {
+    "queries": {
+      "cold": 7,
+      "warm": 7
+    },
+    "bytes": 36,
+    "scans": []
+  },
   "library artist list": {
     "queries": {
       "cold": 4,

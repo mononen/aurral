@@ -5,11 +5,14 @@ import path from "node:path";
 const APP_SCHEME = "aurral";
 export const APP_URL = `${APP_SCHEME}://app/`;
 
-const CONTENT_SECURITY_POLICY = "script-src 'self'; object-src 'none'; base-uri 'none'";
+// Blend's time stretch compiles WebAssembly in an AudioWorklet.
+const CONTENT_SECURITY_POLICY =
+  "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'";
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json",
   ".webmanifest": "application/manifest+json",

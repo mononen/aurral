@@ -20,7 +20,9 @@ const CLASH_BEATS = 16;
 const MAX_TEMPO = 0.08;
 const MIN_GRID = 0.6;
 const MIN_KEY = 0.3;
-const VOCAL = 0.3;
+// Vocal curves are RMS relative to the mix's loudest hop: sung sections average about 0.2,
+// instrumentals stay under 0.05 (measured on the first 49 library analyses).
+const VOCAL = 0.1;
 const CROSSFADE = 8;
 const LOW_SWAP = [0.45, 0.55] as const;
 const RATE_STEPS = 16;

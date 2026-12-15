@@ -1,4 +1,5 @@
 import SignalsmithStretch from "signalsmith-stretch";
+import stretchWorkletUrl from "signalsmith-stretch?url";
 import {
   incomingSourceTime,
   valueAt,
@@ -116,6 +117,74 @@ export function addBands(
   }
 }
 
+const LIMIT_CEILING = 0.98;
+const LIMIT_LOOKAHEAD_SEC = 0.005;
+const LIMIT_RELEASE_SEC = 0.1;
+
+/**
+ * Stereo-linked lookahead limiter. Both decks sit at full gain for part of a blend, so the sum can
+ * pass full scale. The gain is 1 wherever the mix stays under the ceiling.
+ */
+export function limitPeaks(out: Channels, sampleRate: number) {
+  const [left, right] = out;
+  if (!left || !right) return;
+  const required = requiredGains(left, right);
+  if (!required) return;
+  const lookahead = Math.max(1, Math.round(LIMIT_LOOKAHEAD_SEC * sampleRate));
+  const release = 1 - Math.exp(-1 / (LIMIT_RELEASE_SEC * sampleRate));
+  const minimum = slidingMinimum(required, lookahead);
+  // Instant attack (already `lookahead` early), smooth release.
+  let previous = 1;
+  for (let i = 0; i < minimum.length; i++) {
+    previous = Math.min(minimum[i] ?? 1, previous + (1 - previous) * release);
+    minimum[i] = previous;
+  }
+  const gain = boxAverage(minimum, lookahead);
+  for (const channel of [left, right]) {
+    for (let i = 0; i < channel.length; i++) channel[i] = (channel[i] ?? 0) * (gain[i] ?? 1);
+  }
+}
+
+function requiredGains(left: Float32Array, right: Float32Array) {
+  const required = new Float32Array(left.length);
+  let limited = false;
+  for (let i = 0; i < left.length; i++) {
+    const peak = Math.max(Math.abs(left[i] ?? 0), Math.abs(right[i] ?? 0));
+    required[i] = Math.min(1, LIMIT_CEILING / peak);
+    limited ||= peak > LIMIT_CEILING;
+  }
+  return limited ? required : null;
+}
+
+/** Minimum of values[i .. i + span] for every i. */
+function slidingMinimum(values: Float32Array, span: number) {
+  const out = new Float32Array(values.length);
+  const queue: number[] = [];
+  let head = 0;
+  const valueAtIndex = (index: number | undefined) => values[index ?? 0] ?? 1;
+  for (let i = values.length - 1; i >= 0; i--) {
+    while (queue.length > head && valueAtIndex(queue.at(-1)) >= valueAtIndex(i)) queue.pop();
+    queue.push(i);
+    while ((queue[head] ?? i) > i + span) head++;
+    out[i] = valueAtIndex(queue[head]);
+  }
+  return out;
+}
+
+/**
+ * Average of the `span` gains ending at each frame. It keeps the attack smooth and never exceeds
+ * the requirement at a peak, because every gain in the window ending at the peak already covers it.
+ */
+function boxAverage(gain: Float32Array, span: number) {
+  const out = new Float32Array(gain.length);
+  let sum = 0;
+  for (let i = 0; i < gain.length; i++) {
+    sum += (gain[i] ?? 1) - (i >= span ? (gain[i - span] ?? 1) : 0);
+    out[i] = sum / Math.min(i + 1, span);
+  }
+  return out;
+}
+
 const automation = (recipe: TransitionRecipe, name: AutomationParam) => (t: number) =>
   valueAt(recipe.automation[name], t);
 
@@ -140,24 +209,9 @@ const stemsCover = (deck: DeckAudio, fromSec: number, toSec: number) =>
     (stem) => !stem || covers(stem, fromSec, toSec, deck.stemsFrom ?? 0),
   );
 
-let workletUrl: string | undefined;
-
-/** The library builds a fresh blob URL per context unless moduleUrl is set, so capture the first one. */
-async function createStretch(offline: OfflineAudioContext) {
-  if (SignalsmithStretch.moduleUrl) return SignalsmithStretch(offline);
-  const create = URL.createObjectURL;
-  URL.createObjectURL = (source) => {
-    const url = create.call(URL, source);
-    if (source instanceof Blob && source.type === "text/javascript") workletUrl ??= url;
-    return url;
-  };
-  try {
-    return await SignalsmithStretch(offline);
-  } finally {
-    URL.createObjectURL = create;
-    SignalsmithStretch.moduleUrl = workletUrl;
-  }
-}
+// Without moduleUrl the library loads its worklet from a blob: URL, which script-src 'self'
+// blocks; the package file registers the processor itself when loaded as a worklet.
+SignalsmithStretch.moduleUrl = stretchWorkletUrl;
 
 /**
  * Stretches `input` (source time starting at `sourceStartSec`) along the recipe's rate steps and
@@ -171,7 +225,7 @@ async function stretchLayers(
   frames: number,
 ) {
   const offline = new OfflineAudioContext(2, Math.ceil(PRE * sampleRate) + frames, sampleRate);
-  const node = await createStretch(offline);
+  const node = await SignalsmithStretch(offline);
   node.connect(offline.destination);
   await node.addBuffers(input);
   const [first, ...later] = recipe.rateSteps;
@@ -268,6 +322,7 @@ export async function renderTransition(
     gainB,
   );
 
+  limitPeaks(out, rate);
   // The original B deck fades in over the same last SPLICE_SEC, so the join has no step.
   for (const samples of out) {
     for (let i = 0; i < splice; i++)

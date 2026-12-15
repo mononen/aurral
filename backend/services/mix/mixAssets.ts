@@ -45,7 +45,8 @@ const mediaByIdStmt = db.prepare<[number], MediaRow>(
   "SELECT id, path, size, mtime_ms, format, duration_ms FROM library_media_files WHERE id = ? AND available = 1",
 );
 const mediaByPathStmt = db.prepare<[string], MediaRow>(
-  "SELECT id, path, size, mtime_ms, format, duration_ms FROM library_media_files WHERE path = ? AND available = 1 LIMIT 1",
+  `SELECT id, path, size, mtime_ms, format, duration_ms FROM library_media_files
+   WHERE source IN ('aurral','readonly','flow') AND path = ? AND available = 1 LIMIT 1`,
 );
 const mixByIdStmt = db.prepare<[number], MixAssetsRow>(
   "SELECT * FROM mix_assets WHERE media_file_id = ?",
