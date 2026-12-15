@@ -27,6 +27,21 @@ def test_jittered_grid_confidence_is_low():
     assert confidence < 0.6
 
 
+def test_regularize_restores_frame_quantized_grid_with_skipped_beats():
+    period = 60 / 145
+    truth = np.arange(400) * period
+    detected = np.round(np.delete(truth, [37, 90, 91, 211, 300]) / 0.02) * 0.02
+
+    beats = features.regularize_beats(detected)
+    downbeats = features.snap_downbeats(beats, truth[0::4])
+    bpm, confidence = features.grid(list(beats), downbeats)
+
+    assert len(beats) == len(truth)
+    assert np.max(np.abs(beats - truth)) < 0.008
+    assert abs(bpm - 145) < 0.5
+    assert confidence > 0.95
+
+
 def test_few_beats_gives_no_bpm():
     assert features.grid([0.0, 0.5, 1.0], [0]) == (None, 0.0)
 

@@ -26,7 +26,8 @@ def process(api: AurralApi, job: Job, analyzer_version: str, codec: str, separat
     frames = len(audio)
     vocals, drums = separator.separate(audio, info.sample_rate)
 
-    beat_times, downbeat_times = tracker.track(audio, info.sample_rate)
+    raw_beats, downbeat_times = tracker.track(audio, info.sample_rate)
+    beat_times = features.regularize_beats(raw_beats)
     beats = [round(float(t), 4) for t in beat_times]
     downbeats = features.snap_downbeats(beat_times.round(4), downbeat_times)
     curve = features.curves(audio, vocals, drums, info.sample_rate)
@@ -58,7 +59,7 @@ def main() -> int:
         return 1
     batch = int(os.environ.get("MIX_BATCH_SIZE", "20"))
     deadline = float(os.environ.get("MIX_WORKER_DEADLINE_SECONDS", "16200"))
-    analyzer_version = f"1.0.0-{codec}"
+    analyzer_version = f"1.1.0-{codec}"
 
     import torch
 

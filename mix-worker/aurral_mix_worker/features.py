@@ -9,6 +9,45 @@ PHRASE_BARS = 8
 WINDOW_BEATS = 64
 OUT_MARGIN_BEATS = 32
 TOP_CANDIDATES = 4
+GAP_FILL_TOLERANCE = 0.1
+STEADY_TOLERANCE = 0.15
+SMOOTH_RADIUS_BEATS = 4
+
+
+def regularize_beats(beats: np.ndarray) -> np.ndarray:
+    """Fills skipped beats and removes beat_this's 20 ms frame quantization.
+
+    Without the DBN, beat_this reports frame times (50 fps) and sometimes skips a beat, so raw
+    inter-beat intervals alternate by a whole frame and beat counts drift from bar counts.
+    """
+    if len(beats) < MIN_BEATS_FOR_BPM:
+        return beats
+    med = float(np.median(np.diff(beats)))
+    filled = [float(beats[0])]
+    for t in beats[1:]:
+        gap = float(t) - filled[-1]
+        k = round(gap / med)
+        if k >= 2 and abs(gap / k / med - 1) <= GAP_FILL_TOLERANCE:
+            last = filled[-1]
+            filled.extend([last + gap * j / k for j in range(1, k)])
+        filled.append(float(t))
+    times = np.asarray(filled)
+    ibi = np.diff(times)
+    steady = np.abs(ibi / np.median(ibi) - 1) <= STEADY_TOLERANCE
+    smoothed = times.copy()
+    start = 0
+    for end in range(1, len(times) + 1):
+        if end < len(times) and steady[end - 1]:
+            continue
+        run = times[start:end]
+        index = np.arange(len(run))
+        for i in range(len(run)):
+            lo, hi = max(0, i - SMOOTH_RADIUS_BEATS), min(len(run), i + SMOOTH_RADIUS_BEATS + 1)
+            if hi - lo >= 3:
+                slope, intercept = np.polyfit(index[lo:hi], run[lo:hi], 1)
+                smoothed[start + i] = slope * i + intercept
+        start = end
+    return smoothed
 
 
 def snap_downbeats(beats: np.ndarray, downbeat_times: np.ndarray) -> list[int]:
