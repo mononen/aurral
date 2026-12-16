@@ -1,0 +1,10 @@
+apiVersion: v2
+name: aurral
+description: Aurral (mononendev fork) with the nightly Blend mix worker
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+dependencies:
+  - name: mononen-library-chart
+    version: 1.4.0
+    repository: https://mononen.github.io/charts/

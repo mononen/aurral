@@ -1,0 +1,147 @@
+# Build and deploy of the mononendev fork on the homelab runners. The upstream workflows are disabled in this
+# repository (Actions settings), so this is the only workflow that runs.
+name: Homelab
+
+on:
+  push:
+    branches: ["**"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_name != 'main' }}
+
+env:
+  REGISTRY: registry.adoah.dev
+
+jobs:
+  check:
+    runs-on: [homelab]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
+        with:
+          node-version-file: .nvmrc
+          cache: true
+          cache-toolchain: true
+          run-install: |
+            - args: ["--frozen-lockfile"]
+      - run: vp run check
+
+  test:
+    runs-on: [homelab]
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ["test --shard=1/2", "test --shard=2/2", "test:integration"]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install buildctl
+        run: |
+          command -v buildctl && exit 0
+          BUILDKIT_VERSION=$(curl -s https://api.github.com/repos/moby/buildkit/releases/latest | grep '"tag_name"' | cut -d'"' -f4)
+          curl -fsSL "https://github.com/moby/buildkit/releases/download/${BUILDKIT_VERSION}/buildkit-${BUILDKIT_VERSION}.linux-amd64.tar.gz" \
+            | sudo tar -xz -C /usr/local bin/buildctl
+      # The tests need the ffmpeg that the Dockerfile pins. The runners have no Docker daemon, so buildkitd exports
+      # the Dockerfile's ffmpeg stage.
+      - name: Install ffmpeg
+        run: |
+          buildctl \
+            --tlscacert "$BUILDKIT_CLIENT_CA" --tlscert "$BUILDKIT_CLIENT_CERT" --tlskey "$BUILDKIT_CLIENT_KEY" \
+            --tlsservername "$BUILDKIT_TLS_SERVER_NAME" \
+          build \
+            --frontend dockerfile.v0 \
+            --local context=. --local dockerfile=. \
+            --opt filename=Dockerfile --opt target=ffmpeg \
+            --output type=local,dest="$RUNNER_TEMP/ffmpeg"
+          sudo install -m 755 "$RUNNER_TEMP/ffmpeg/ffmpeg" "$RUNNER_TEMP/ffmpeg/ffprobe" /usr/local/bin/
+          ffmpeg -version | head -n 1
+      - uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
+        with:
+          node-version-file: .nvmrc
+          cache: true
+          cache-toolchain: true
+          run-install: |
+            - args: ["--frozen-lockfile"]
+      # Vitest sizes its pool from the node's 16 cores, but the runner pod is capped at 6; the CPU throttling then
+      # timed out integration hooks. 4 workers match the runner's CPU request (and upstream's 4-vCPU runners).
+      - run: vp run ${{ matrix.suite }} --maxWorkers=4
+
+  test-mix-worker:
+    runs-on: [homelab]
+    defaults:
+      run:
+        working-directory: mix-worker
+    steps:
+      - uses: actions/checkout@v7
+      # The uv version that mix-worker/Dockerfile pins. The tests need only the CPU dependencies, not the gpu extra.
+      - name: Install uv
+        run: |
+          curl -LsSf https://astral.sh/uv/0.13.6/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Test
+        run: |
+          uv sync --frozen
+          uv run pytest
+
+  version:
+    runs-on: [homelab]
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - id: v
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: echo "version=${REF_NAME//[^a-zA-Z0-9_.-]/-}-${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build (${{ matrix.image }})
+    needs: [version, check, test, test-mix-worker]
+    runs-on: [homelab]
+    strategy:
+      fail-fast: false # one image failing shouldn't cancel the other's build
+      matrix:
+        include:
+          - image: aurral
+            context: .
+            opts: --opt target=runtime --opt build-arg:GITHUB_REPO=mononendev/aurral
+          - image: aurral-mix-worker
+            context: mix-worker
+            opts: ""
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install buildctl
+        run: |
+          command -v buildctl && exit 0
+          BUILDKIT_VERSION=$(curl -s https://api.github.com/repos/moby/buildkit/releases/latest | grep '"tag_name"' | cut -d'"' -f4)
+          curl -fsSL "https://github.com/moby/buildkit/releases/download/${BUILDKIT_VERSION}/buildkit-${BUILDKIT_VERSION}.linux-amd64.tar.gz" \
+            | sudo tar -xz -C /usr/local bin/buildctl
+      - name: Build and push ${{ matrix.image }} image
+        run: |
+          buildctl \
+            --tlscacert "$BUILDKIT_CLIENT_CA" --tlscert "$BUILDKIT_CLIENT_CERT" --tlskey "$BUILDKIT_CLIENT_KEY" \
+            --tlsservername "$BUILDKIT_TLS_SERVER_NAME" \
+          build \
+            --frontend dockerfile.v0 \
+            --local context=${{ matrix.context }} --local dockerfile=${{ matrix.context }} \
+            --opt filename=Dockerfile ${{ matrix.opts }} \
+            --opt build-arg:APP_VERSION=${{ needs.version.outputs.version }} \
+            --import-cache type=registry,ref=${{ env.REGISTRY }}/projects/${{ matrix.image }}:buildcache \
+            --export-cache type=registry,ref=${{ env.REGISTRY }}/projects/${{ matrix.image }}:buildcache,mode=max \
+            --output type=image,name=${{ env.REGISTRY }}/projects/${{ matrix.image }}:${{ needs.version.outputs.version }},push=true
+
+  deploy:
+    needs: [version, build]
+    if: github.ref_name == 'main'
+    runs-on: [homelab]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Helm
+        run: curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+      - name: Deploy with Helm
+        run: |
+          helm repo add mononen-charts https://mononen.github.io/charts/
+          helm repo update
+          helm dependency update .ci/chart
+          helm upgrade --install aurral .ci/chart \
+            --namespace media \
+            --set mononen-library-chart.global.imageDefaults.tag=${{ needs.version.outputs.version }}

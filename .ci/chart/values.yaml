@@ -1,0 +1,212 @@
+mononen-library-chart:
+  global:
+    namespace: media
+    env: prd
+    domain: adoah.dev
+    security:
+      enabled: false
+    imageDefaults:
+      pullSecrets:
+        - name: harbor-pull # robot$k8s-pull, from the homelab repo (kubernetes/apps/media/aurral)
+
+  components:
+    aurral:
+      enabled: true
+      primaryComponent: true
+      replicaCount: 1
+      # config and staging are RWO: the old pod must stop before the new one starts.
+      strategy:
+        type: Recreate
+      security:
+        enabled: true
+        podSecurityContext:
+          runAsNonRoot: true
+          runAsUser: 568
+          runAsGroup: 568
+          fsGroup: 568
+          fsGroupChangePolicy: OnRootMismatch
+          seccompProfile:
+            type: RuntimeDefault
+        containerSecurityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+              - ALL
+      generate:
+        deployment: true
+        service: true
+        ingress: true
+        hpa: false
+        pdb: false
+        serviceaccount: false
+      # Control planes (8 vCPU, etcd) run near full; Aurral's import/matching bursts 2+ cores.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: DoesNotExist
+      containers:
+        - name: aurral
+          image:
+            repository: registry.adoah.dev/projects/aurral
+          ports:
+            - name: http
+              containerPort: 3001
+          env:
+            - name: TZ
+              value: America/New_York
+            - name: PORT
+              value: "3001"
+            - name: AURRAL_PUBLIC_URL
+              value: https://aurral.adoah.dev
+            # Library on the shared media CephFS share (uid/gid 568, like the *arr apps).
+            - name: LIBRARY_FOLDER
+              value: /media/music/aurral
+            # No passwd entry for uid 568: keep yt-dlp's cache off the read-only root.
+            - name: XDG_CACHE_HOME
+              value: /tmp/.cache
+            # Blend stems from the mix-worker CronJob.
+            - name: AURRAL_MIX_DIR
+              value: /media/aurral-mix
+          # Large imports block Aurral's event loop for over a minute at a time; a 3 s x 5 liveness probe killed it
+          # mid-import. Restart only after ~5 min.
+          livenessProbe:
+            httpGet:
+              path: /api/health/live
+              port: 3001
+            initialDelaySeconds: 20
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 10
+          readinessProbe:
+            httpGet:
+              path: /api/health/live
+              port: 3001
+            periodSeconds: 15
+            timeoutSeconds: 10
+            failureThreshold: 4
+          resources:
+            requests:
+              cpu: 500m
+              memory: 256Mi
+            limits:
+              memory: 2Gi
+          volumeMounts:
+            - name: config
+              mountPath: /config
+            # Aurral hardcodes staging under /config; one 4.4 GB Usenet release filled the 5Gi config volume.
+            - name: staging
+              mountPath: /config/_staging
+            # Only the music library, SABnzbd's complete_dir and the Blend stems of the shared media share, at the
+            # same paths as SABnzbd; movies/tv stay out of reach.
+            - name: media
+              mountPath: /media/music
+              subPath: music
+            - name: media
+              mountPath: /media/downloads
+              subPath: downloads
+            - name: media
+              mountPath: /media/aurral-mix
+              subPath: aurral-mix
+            - name: tmp
+              mountPath: /tmp
+      # The homelab repo owns these claims (and the VolSync backup of aurral-config).
+      volumes:
+        - name: config
+          persistentVolumeClaim:
+            claimName: aurral-config
+        - name: staging
+          persistentVolumeClaim:
+            claimName: aurral-staging
+        - name: media
+          persistentVolumeClaim:
+            claimName: media-claim-fs
+        - name: tmp
+          emptyDir: {}
+      service:
+        port: 3001
+        targetPort: 3001
+      ingress:
+        # Homelab conventions: class `internal` (LAN/tailnet); `lan-public` makes external-dns-internal publish the
+        # public A record -> the internal ingress IP.
+        className: internal
+        subdomain: aurral
+        annotations:
+          cert-manager.io/cluster-issuer: letsencrypt-production
+          external-dns.home.arpa/lan-public: "true"
+        internal:
+          tls:
+            - secretName: aurral-tls
+              hosts:
+                - aurral.adoah.dev
+
+    # Nightly Blend analysis: stems (demucs) and beat grid (beat_this) on the GPU node. Exits when no files are left,
+    # so most nights finish in minutes. Its own component so its pods do not match the aurral Service selector.
+    mix-worker:
+      enabled: true
+      fullnameOverride: aurral-mix-worker
+      security:
+        enabled: true
+        podSecurityContext:
+          runAsNonRoot: true
+          runAsUser: 568
+          runAsGroup: 568
+          fsGroup: 568
+          seccompProfile:
+            type: RuntimeDefault
+        containerSecurityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+              - ALL
+      generate:
+        deployment: false
+        service: false
+        ingress: false
+        hpa: false
+        pdb: false
+        serviceaccount: false
+      cronJobs:
+        - enabled: true
+          schedule: "0 1 * * *"
+          timeZone: America/New_York
+          concurrencyPolicy: Forbid
+          backoffLimit: 0
+          successfulJobsHistoryLimit: 3
+          failedJobsHistoryLimit: 3
+          restartPolicy: Never
+          # The device plugin time-slices the RTX4000, so the worker requests nvidia.com/gpu: 1.
+          runtimeClassName: nvidia
+          nodeSelector:
+            nvidia.com/gpu: RTX4000
+          image:
+            repository: registry.adoah.dev/projects/aurral-mix-worker
+          env:
+            - name: AURRAL_URL
+              value: http://aurral.media.svc.cluster.local:3001
+            - name: MIX_STEM_CODEC
+              value: aac
+            - name: NVIDIA_DRIVER_CAPABILITIES
+              value: compute,utility
+          envFrom:
+            # AURRAL_API_KEY, from the homelab repo (kubernetes/apps/media/aurral).
+            - secretRef:
+                name: aurral-mix-worker
+          resources:
+            requests:
+              cpu: "1"
+              memory: 4Gi
+            limits:
+              memory: 8Gi
+              nvidia.com/gpu: 1
+          # The root filesystem is read-only; HOME and the numba cache live in /tmp.
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir: {}
