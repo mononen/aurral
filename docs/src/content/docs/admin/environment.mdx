@@ -76,6 +76,12 @@ Set most options in the web UI. Use these variables in your Compose file when yo
 | `AURRAL_VERBOSE_LOGS` | Set to `true` to print routine and debug messages to the console and save debug messages to the log file. The normal console shows startup messages, warnings, and errors. See [Read the log](/admin/troubleshooting/#read-the-log). |
 | `AURRAL_SAFE_MODE`    | Set to `true` to run Aurral with every plugin off. See [Safe mode](/admin/plugins/#safe-mode).                                                                                                                                       |
 
+## Metrics
+
+| Variable              | Purpose                                                                                                                                                                                                               |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AURRAL_METRICS_PORT` | Set a port to serve Prometheus metrics at `/metrics` on it, apart from the app port. Off by default. The endpoint has no sign-in, so do not expose this port outside your network. It uses the `AURRAL_HOST` address. |
+
 ## Image cache
 
 | Variable                       | Purpose                                                                                                                                                                                                                                        |

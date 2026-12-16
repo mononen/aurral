@@ -237,6 +237,7 @@ function buildClientFromCredentials(url: string, apiKey: string) {
     headers["X-API-KEY"] = trimmedKey;
   }
   return createHttpClient({
+    upstream: "slskd",
     baseUrl: trimmedUrl,
     timeoutMs: 60000,
     headers,

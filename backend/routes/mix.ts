@@ -17,6 +17,11 @@ import {
   recordMixFailure,
   storeMixAssets,
 } from "../services/mix/mixAssets.ts";
+import {
+  finishMixWorkerRun,
+  MIX_WORKER_RUN_OUTCOMES,
+  startMixWorkerRun,
+} from "../services/mix/mixWorkerRuns.ts";
 import { sendViaNode } from "./shared/sendViaNode.ts";
 
 const mediaFileId = v.object({
@@ -47,6 +52,16 @@ const assetForm = v.object({
 const failureBody = v.object({
   analyzerVersion: v.pipe(v.string(), v.regex(MIX_ANALYZER_VERSION_PATTERN)),
   error: v.string(),
+});
+const runParams = v.object({
+  runId: v.pipe(v.string(), v.regex(/^[1-9]\d*$/), v.transform(Number)),
+});
+const itemCount = v.pipe(v.number(), v.integer(), v.minValue(0));
+const finishedRunBody = v.object({
+  outcome: v.picklist(MIX_WORKER_RUN_OUTCOMES),
+  uploaded: itemCount,
+  failed: itemCount,
+  sourceChanged: itemCount,
 });
 const stemParams = v.object({
   mediaFileId: mediaFileId.entries.mediaFileId,
@@ -124,6 +139,20 @@ export default new Hono<AppEnv>()
         ? c.body(null, 204)
         : c.json({ error: "Media file missing" }, 404);
     },
+  )
+  .post("/worker/runs", requireAuth, requireAdmin, (c) =>
+    c.json({ runId: startMixWorkerRun() }, 201),
+  )
+  .put(
+    "/worker/runs/:runId",
+    requireAuth,
+    requireAdmin,
+    validate("param", runParams),
+    validate("json", finishedRunBody),
+    (c) =>
+      finishMixWorkerRun(c.req.valid("param").runId, c.req.valid("json"))
+        ? c.body(null, 204)
+        : c.json({ error: "Run not found or already finished" }, 404),
   )
   .get("/tracks/:albumId/:trackId", requireAuth, (c) => {
     const info = getMixTrackInfo(c.req.param("albumId"), c.req.param("trackId"));

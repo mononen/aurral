@@ -39,6 +39,7 @@ export function lrclibGetLyrics({
   if (existing) return existing;
   const lookup = http
     .get(`${LRCLIB_API}/get`, {
+      upstream: "lrclib",
       query: params,
       headers: { "User-Agent": `${APP_NAME}/${APP_VERSION} (https://github.com/lklynet/aurral)` },
       timeoutMs: 5000,

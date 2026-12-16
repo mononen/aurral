@@ -57,6 +57,7 @@ export class TidarrClient extends SabnzbdClient {
   _get(path: string, query: Record<string, string> = {}, responseType?: "buffer") {
     const { url, apiKey } = this._getSettings();
     return http.get(`${url}${path}`, {
+      upstream: "tidarr",
       query: { ...query, apikey: apiKey },
       timeoutMs: 45000,
       responseType,

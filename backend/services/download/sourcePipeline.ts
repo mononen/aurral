@@ -67,6 +67,11 @@ import {
   type Upgrade,
 } from "./downloadSource.ts";
 import { isSameCoreAlbum } from "../downloadJobs/deemixSearch.ts";
+import {
+  recordSourceDownloadFailed,
+  recordSourceDownloadStarted,
+  recordSourceSearch,
+} from "../metrics.ts";
 import { getLibraryForArtistReferences } from "../libraryQueryService.ts";
 import { pluginIdFromSource } from "../plugins/pluginStore.ts";
 import {
@@ -299,6 +304,7 @@ async function handleAlbumSearch(
       release,
     });
   } catch (error) {
+    recordSourceSearch(source.id, "error");
     if (!(error instanceof DownloadSourceError)) throw error;
     return helpers.failOrTryNextSource(payload, job, `album search failed: ${error.message}`);
   }
@@ -306,6 +312,7 @@ async function handleAlbumSearch(
     .filter((result) => !denied.has(`album:${result.id}`.toLowerCase()))
     .slice(0, MAX_ALBUM_CANDIDATES)
     .map((result) => ({ raw: result, resolvedAlbumName: result.title, releaseVerified: false }));
+  recordSourceSearch(source.id, candidates.length === 0 ? "no_results" : "found");
   if (candidates.length === 0)
     return helpers.failOrTryNextSource(payload, job, "No matching album in the search results");
   return { ...payload, phase: "download", source: source.id, candidates, candidateIndex: 0 };
@@ -334,6 +341,7 @@ async function handleSearch(
       ephemeral: String(payload.destination || "").startsWith(`${AURRAL_FLOWS_DIR}/`),
     });
   } catch (error) {
+    recordSourceSearch(source.id, "error");
     if (!(error instanceof DownloadSourceError)) throw error;
     return helpers.failOrTryNextSource(payload, job, `search failed: ${error.message}`);
   }
@@ -343,6 +351,7 @@ async function handleSearch(
     request: resolvedTrack,
   });
   const candidates = usableEvaluationEntries(evaluation).map(toPipelineCandidate);
+  recordSourceSearch(source.id, candidates.length === 0 ? "no_results" : "found");
   if (candidates.length === 0)
     return helpers.failOrTryNextSource(
       payload,
@@ -533,6 +542,7 @@ async function downloadFailed(
   error: DownloadSourceError,
   helpers: SourceHelpers,
 ) {
+  recordSourceDownloadFailed(source.id, "download_error");
   await discardSourceWork(payload, source);
   if (!isPipelinePayloadActive(payload)) return null;
   if (error instanceof DownloadFailedError) denyFailedRelease(payload, source, job);
@@ -725,6 +735,7 @@ async function executeSourceDownload(
     const counted = { ...payload, albumDownloads: Number(payload.albumDownloads || 0) + 1 };
     const { locked, handed } = await launchSourceDownload(payload, counted, source, job, result);
     if (handed.cancelled) return null;
+    recordSourceDownloadStarted(source.id);
     const { started, pendingId } = handed.result;
     tried = counted;
     if (!isPipelinePayloadActive(payload)) {
@@ -1067,6 +1078,7 @@ async function handleRejectedFinalizedFile({
   shared: () => boolean;
   validation: Awaited<ReturnType<typeof validateDownloadedTrackFile>>;
 }) {
+  recordSourceDownloadFailed(source.id, "rejected");
   if (validation.blocked && !payload.heldForReview && !inPlace) {
     const heldPath = path.join(path.dirname(directory), `${job.id}-held${path.extname(filePath)}`);
     if (shared()) await fs.link(filePath, heldPath).catch(() => fs.copyFile(filePath, heldPath));

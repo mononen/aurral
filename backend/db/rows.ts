@@ -518,6 +518,16 @@ export interface MixAssetsRow {
   updated_at: number;
 }
 
+export interface MixWorkerRunsRow {
+  id: number;
+  started_at: number;
+  finished_at: number | null;
+  outcome: string | null;
+  uploaded: number;
+  failed: number;
+  source_changed: number;
+}
+
 export interface MusicbrainzArtistMbidCacheRow {
   artist_name_key: string | null;
   mbid: string | null;

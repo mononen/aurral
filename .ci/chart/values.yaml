@@ -40,6 +40,7 @@ mononen-library-chart:
         hpa: false
         pdb: false
         serviceaccount: false
+        serviceMonitor: true
       # Control planes (8 vCPU, etcd) run near full; Aurral's import/matching bursts 2+ cores.
       affinity:
         nodeAffinity:
@@ -55,11 +56,16 @@ mononen-library-chart:
           ports:
             - name: http
               containerPort: 3001
+            - name: metrics
+              containerPort: 9464
           env:
             - name: TZ
               value: America/New_York
             - name: PORT
               value: "3001"
+            # Prometheus metrics on their own port, which the ingress does not route.
+            - name: AURRAL_METRICS_PORT
+              value: "9464"
             - name: AURRAL_PUBLIC_URL
               value: https://aurral.adoah.dev
             # Library on the shared media CephFS share (uid/gid 568, like the *arr apps).
@@ -129,6 +135,15 @@ mononen-library-chart:
       service:
         port: 3001
         targetPort: 3001
+        additionalPorts:
+          - name: metrics
+            port: 9464
+            targetPort: metrics
+      serviceMonitor:
+        port: metrics
+        path: /metrics
+        interval: 1m
+        scrapeTimeout: 30s
       ingress:
         # Homelab conventions: class `internal` (LAN/tailnet); `lan-public` makes external-dns-internal publish the
         # public A record -> the internal ingress IP.
@@ -170,6 +185,7 @@ mononen-library-chart:
         hpa: false
         pdb: false
         serviceaccount: false
+        serviceMonitor: false
       cronJobs:
         - enabled: true
           schedule: "0 1 * * *"

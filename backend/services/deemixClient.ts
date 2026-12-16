@@ -215,6 +215,7 @@ async function requestRaw(
 ): Promise<unknown> {
   if (!settings.url) throw new Error("deemix URL is required");
   const response = await http.request(`${settings.url}${path}`, {
+    upstream: "deemix",
     method,
     timeoutMs: 30000,
     ...options,

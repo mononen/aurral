@@ -625,6 +625,7 @@ async function runMetadataFetchWithRetries<Schema extends v.GenericSchema>({
   const send = () =>
     metadataPause.run(() =>
       http.get(`${baseUrl}${path}`, {
+        upstream: "aurral_metadata",
         query: params,
         timeoutMs: METADATA_REQUEST_TIMEOUT_MS,
         bodyTimeoutMs: METADATA_RESPONSE_BODY_TIMEOUT_MS,

@@ -1803,6 +1803,19 @@ const storeMixAssets: Migration = (db) =>
     );
   `);
 
+const recordMixWorkerRuns: Migration = (db) =>
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS mix_worker_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      started_at INTEGER NOT NULL,
+      finished_at INTEGER,
+      outcome TEXT CHECK (outcome IN ('completed','deadline','vram_unavailable','failed')),
+      uploaded INTEGER NOT NULL DEFAULT 0,
+      failed INTEGER NOT NULL DEFAULT 0,
+      source_changed INTEGER NOT NULL DEFAULT 0
+    );
+  `);
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1878,6 +1891,7 @@ export const migrations: Migration[] = [
   smartOrganizePlaylists,
   indexSmartPlaylists,
   storeMixAssets,
+  recordMixWorkerRuns,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

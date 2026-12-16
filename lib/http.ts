@@ -10,7 +10,23 @@ import { DEFAULT_METADATA_BASE_URL, MUSICBRAINZ_API } from "../backend/config/co
 
 type HttpQuery = Record<string, string | number | boolean | null | undefined>;
 
+// Names the service a request goes to, for metrics. Requests without one count as "other".
+export type HttpUpstream =
+  | "musicbrainz"
+  | "aurral_metadata"
+  | "deezer"
+  | "listenbrainz"
+  | "lrclib"
+  | "slskd"
+  | "sabnzbd"
+  | "nzbget"
+  | "prowlarr"
+  | "qbittorrent"
+  | "deemix"
+  | "tidarr";
+
 export interface HttpOptions {
+  upstream?: HttpUpstream;
   method?: string;
   query?: HttpQuery;
   headers?: Record<string, string>;
@@ -85,6 +101,52 @@ let reportFailure: ((failure: RequestFailure) => void) | null = null;
 
 export function onRequestFailure(listener: (failure: RequestFailure) => void) {
   reportFailure = listener;
+}
+
+export type RequestOutcome =
+  | "2xx"
+  | "3xx"
+  | "4xx"
+  | "5xx"
+  | "timeout"
+  | "cancelled"
+  | "network_error";
+
+type RequestSettled = {
+  upstream: HttpUpstream | "other";
+  outcome: RequestOutcome;
+  seconds: number;
+};
+
+let reportSettled: ((settled: RequestSettled) => void) | null = null;
+
+export function onRequestSettled(listener: (settled: RequestSettled) => void) {
+  reportSettled = listener;
+}
+
+const statusOutcome = (status: number): RequestOutcome => {
+  if (status >= 500) return "5xx";
+  if (status >= 400) return "4xx";
+  if (status >= 300) return "3xx";
+  return "2xx";
+};
+
+function failedOutcome(
+  outcome: RequestOutcome,
+  timedOut: boolean,
+  externalSignal: AbortSignal | undefined,
+): RequestOutcome {
+  if (timedOut) return "timeout";
+  if (externalSignal?.aborted) return "cancelled";
+  return outcome;
+}
+
+function reportRequestSettled(options: HttpOptions, outcome: RequestOutcome, startedAt: number) {
+  reportSettled?.({
+    upstream: options.upstream ?? "other",
+    outcome,
+    seconds: (Date.now() - startedAt) / 1000,
+  });
 }
 
 const usesNativeFetch = () =>
@@ -672,6 +734,7 @@ async function request(inputUrl: string, options: HttpOptions = {}): Promise<Htt
     encodedBody: await encodeRequestBody(options.body, method, headers),
     headers,
   };
+  let outcome: RequestOutcome = "network_error";
 
   try {
     let response: TransportResponse | Response;
@@ -689,6 +752,7 @@ async function request(inputUrl: string, options: HttpOptions = {}): Promise<Htt
     if (options.bodyTimeoutMs) abort.startTimer(options.bodyTimeoutMs);
     const data = await readBody(response, options);
     abort.controller.signal.throwIfAborted();
+    outcome = statusOutcome(response.status);
     const result = {
       status: response.status,
       statusText: response.statusText,
@@ -711,6 +775,7 @@ async function request(inputUrl: string, options: HttpOptions = {}): Promise<Htt
       timedOut: abort.state.timedOut,
       aborted: abort.controller.signal.aborted,
     });
+    outcome = failedOutcome(outcome, abort.state.timedOut, externalSignal);
     maybeReportRequestFailure(failure, {
       method,
       url: state.url,
@@ -721,6 +786,7 @@ async function request(inputUrl: string, options: HttpOptions = {}): Promise<Htt
     throw failure;
   } finally {
     abort.cleanup();
+    reportRequestSettled(options, outcome, startedAt);
   }
 }
 

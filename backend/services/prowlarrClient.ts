@@ -187,6 +187,7 @@ function buildClientFromCredentials(url: string, apiKey: string) {
     throw new Error("Prowlarr not configured");
   }
   return createHttpClient({
+    upstream: "prowlarr",
     baseUrl: trimmedUrl,
     timeoutMs: 45000,
     headers: {
@@ -468,6 +469,7 @@ export class ProwlarrClient {
     const limitKey = String(options.indexerId ?? "").trim();
     assertNzbIndexerNotLimited(limitKey, indexer);
     const response = await http.get(url, {
+      upstream: "prowlarr",
       responseType: "buffer",
       timeoutMs: 60000,
       okStatus: () => true,

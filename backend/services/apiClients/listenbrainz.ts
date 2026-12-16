@@ -88,6 +88,7 @@ const listenbrainzWrite = async (
 ) => {
   const response = await listenbrainzLimiter.schedule(() =>
     http.post(`${String(baseUrl).replace(/\/+$/, "")}${path}`, data, {
+      upstream: "listenbrainz",
       headers: {
         Authorization: `Token ${String(token || "").trim()}`,
         "User-Agent": LISTENBRAINZ_USER_AGENT,
@@ -110,6 +111,7 @@ export const listenbrainzValidateToken = async (
   const root = normalizeListenbrainzBaseUrl(baseUrl);
   const response = await listenbrainzLimiter.schedule(() =>
     http.get(`${root}/1/validate-token`, {
+      upstream: "listenbrainz",
       headers: {
         Authorization: `Token ${String(token || "").trim()}`,
         "User-Agent": LISTENBRAINZ_USER_AGENT,
@@ -234,6 +236,7 @@ async function executeListenbrainzRequest({
       const response = await listenbrainzLimiter.schedule(
         () => {
           const config: HttpOptions = {
+            upstream: "listenbrainz",
             query: params,
             headers: {
               "User-Agent": LISTENBRAINZ_USER_AGENT,

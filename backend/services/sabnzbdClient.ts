@@ -216,10 +216,11 @@ export class SabnzbdClient {
       .join("&");
     const response = file
       ? await http.post(`${base}&${query}`, file.body, {
+          upstream: this.key,
           timeoutMs: 45000,
           headers: { "Content-Type": file.contentType },
         })
-      : await http.get(`${base}&${query}`, { timeoutMs: 45000 });
+      : await http.get(`${base}&${query}`, { upstream: this.key, timeoutMs: 45000 });
     if (response.status !== 200) {
       throw new Error(`${this.name} ${mode} failed: HTTP ${response.status}`);
     }
@@ -371,7 +372,7 @@ export class SabnzbdClient {
   async _probeConnection(): Promise<SabnzbdConnection> {
     try {
       const [versionRes, directories] = await Promise.all([
-        http.get(`${this._apiUrl()}&mode=version`, { timeoutMs: 15000 }),
+        http.get(`${this._apiUrl()}&mode=version`, { upstream: this.key, timeoutMs: 15000 }),
         this.getDownloadDirectories(),
       ]);
       const version =

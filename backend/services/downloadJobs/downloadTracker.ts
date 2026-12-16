@@ -27,6 +27,7 @@ import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import { isPlaylistOwnerActive } from "./playlistOwnerStatus.ts";
 import { isDownloadOwnerProcess, requestDownloadOwner } from "./downloadOwnerClient.ts";
 import { logger } from "../logger.ts";
+import { recordDownloadJobCreated, recordDownloadJobFinished } from "../metrics.ts";
 import { getShareDownload } from "../shareLinks/downloadStore.ts";
 import { getFriendLibraryDownload } from "../friendLibraries/friendLibraryStore.ts";
 import { recordAlbumGrabQueued, recordAlbumTrackState } from "../albumGrabActivity.ts";
@@ -1936,6 +1937,7 @@ export class DownloadTracker {
     const id = randomUUID();
     const job = this._buildNewJobRecord(id, artistName, trackName, track, playlistType, options);
     this._insert(job);
+    recordDownloadJobCreated(downloadCause(job)?.kind);
     if (job.status !== "pending") return id;
     this._announcePendingWork();
     return id;
@@ -2467,6 +2469,7 @@ export class DownloadTracker {
     job.stagingPath = null;
     job.completedAt = Date.now();
     this._update(job);
+    recordDownloadJobFinished(job.downloadSource, "cancelled");
     return true;
   }
 
@@ -2550,6 +2553,7 @@ export class DownloadTracker {
   ) {
     const job = this.getJob(id);
     if (!job || this._isCancelledAlbumJob(job)) return false;
+    const wasDone = job.status === "done";
     const needsMediaLink = job.status === "downloading" || job.status === "blocked";
     const previousPath = job.finalPath;
     const resolvedPath = path.resolve(finalPath);
@@ -2565,6 +2569,12 @@ export class DownloadTracker {
       if (appliedQuality) this.updateQualityByPath(resolvedPath, appliedQuality);
     })();
     this._linkCompletedJobMedia(job.id, needsMediaLink, readMedia);
+    if (!wasDone) {
+      recordDownloadJobFinished(
+        job.downloadSource,
+        needsMediaLink && !job.reusedLibraryFile ? "imported" : "reused",
+      );
+    }
     return true;
   }
 
@@ -2584,6 +2594,7 @@ export class DownloadTracker {
   ) {
     const job = this.getJob(id);
     if (!job || this._isCancelledAlbumJob(job)) return false;
+    const previousStatus = job.status;
     this.clearSlskdPipelineState(id, { clearDownloadMetadata: false });
     job.status = status;
     job.retryCycle = false;
@@ -2592,6 +2603,12 @@ export class DownloadTracker {
     job.error = errorText(error);
     if (stagingPath) job.stagingPath = stagingPath;
     this._update(job);
+    if (previousStatus !== status) {
+      recordDownloadJobFinished(
+        job.downloadSource,
+        status === "failed" ? "failed" : "held_for_review",
+      );
+    }
     return true;
   }
 

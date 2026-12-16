@@ -20,6 +20,7 @@ import { configureMediaWorkerClient } from "./mediaWorkerClient.ts";
 import { createMediaWorkerRelay } from "./mediaWorkerRelay.ts";
 import type { WorkerMessage } from "./backgroundProcessSupervisor.ts";
 import { writeLogEntry, type RuntimeLogger } from "./logger.ts";
+import { recordWorkerMetricSample } from "./metrics.ts";
 import { asAppError } from "../../lib/errors.ts";
 
 const JOB_HISTORY_MS = 60 * 60 * 1000;
@@ -226,6 +227,10 @@ export function startBackgroundWorkers({ logger = console }: { logger?: RuntimeL
     onMessage(message, _group, child) {
       if (message.type === "log") {
         writeLogEntry(message.entry);
+        return;
+      }
+      if (message.type === "metric-sample") {
+        recordWorkerMetricSample(message);
         return;
       }
       if (message.type === "queue-wake") {

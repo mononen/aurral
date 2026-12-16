@@ -5,6 +5,7 @@ import { MEDIA_WORKER_GROUP, WORKER_GROUP, WORKER_GROUPS } from "./jobs/groups.t
 import { resolveRuntimeEntry } from "./runtimeEntry.ts";
 import type { getWorkerStatuses } from "./jobs/worker.ts";
 import type { LogEntry } from "./logger.ts";
+import type { MetricSampleMessage } from "./metrics.ts";
 import type { DownloadOwnerStatus } from "./downloadJobs/downloadOwnerClient.ts";
 import type { WebSocketChannelPayload } from "./websocketService.ts";
 import { asAppError } from "../../lib/errors.ts";
@@ -28,6 +29,7 @@ export type WorkerMessage =
   | { type: "job-finished"; queue: string; jobId: number }
   | { type: "queue-wake"; queue: string }
   | { type: "log"; entry: LogEntry }
+  | MetricSampleMessage
   | { type: "playlists-changed" }
   | { type: "sync-share-listener" }
   | { type: "rescan-managed-slskd-shares" }

@@ -59,6 +59,18 @@ class AurralApi:
         response.raise_for_status()
         return True
 
+    def start_run(self) -> int:
+        response = self._client.post("/api/mix/worker/runs")
+        response.raise_for_status()
+        return int(response.json()["runId"])
+
+    def finish_run(self, run_id: int, outcome: str, uploaded: int, failed: int, source_changed: int) -> None:
+        response = self._client.put(
+            f"/api/mix/worker/runs/{run_id}",
+            json={"outcome": outcome, "uploaded": uploaded, "failed": failed, "sourceChanged": source_changed},
+        )
+        response.raise_for_status()
+
     def fail(self, media_file_id: int, analyzer_version: str, error: str) -> None:
         response = self._client.post(
             f"/api/mix/worker/failures/{media_file_id}",

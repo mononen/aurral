@@ -47,6 +47,7 @@ const request = (
       signal?.throwIfAborted();
       const response = await musicbrainzPause.run(() =>
         http.get(`${MUSICBRAINZ_API}${path}`, {
+          upstream: "musicbrainz",
           query: { fmt: "json", ...params },
           headers: { "User-Agent": userAgent() },
           timeoutMs: 8000,

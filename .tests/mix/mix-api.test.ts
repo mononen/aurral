@@ -10,12 +10,14 @@ import { testUser } from "../helpers/userFixtures.ts";
 const mixDir = await mkdtemp(path.join(tmpdir(), "aurral-mix-"));
 process.env.AURRAL_MIX_DIR = mixDir;
 
-const [state, { db }, media, { default: mix }] = await setupIsolatedBackend(
-  "mix-api",
-  () => import("../../backend/config/db-sqlite.ts"),
-  () => import("../../backend/services/libraryMediaStore.ts"),
-  () => import("../../backend/routes/mix.ts"),
-);
+const [state, { db }, media, { default: mix }, { readMixWorkerRunSummary }] =
+  await setupIsolatedBackend(
+    "mix-api",
+    () => import("../../backend/config/db-sqlite.ts"),
+    () => import("../../backend/services/libraryMediaStore.ts"),
+    () => import("../../backend/routes/mix.ts"),
+    () => import("../../backend/services/mix/mixWorkerRuns.ts"),
+  );
 
 afterAll(async () => {
   server.close();
@@ -260,5 +262,40 @@ test("failures count attempts and the job stays listed until the third", async (
       })
     ).status,
     404,
+  );
+});
+
+test("worker runs report the latest finished run and the latest successful one", async () => {
+  const start = async () => {
+    const res = await admin.request("/mix/worker/runs", { method: "POST" });
+    assert.equal(res.status, 201);
+    return ((await res.json()) as { runId: number }).runId;
+  };
+  const finish = (runId: number, outcome: string) =>
+    admin.request(`/mix/worker/runs/${runId}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ outcome, uploaded: 4, failed: 1, sourceChanged: 0 }),
+    });
+
+  assert.equal((await listener.request("/mix/worker/runs", { method: "POST" })).status, 403);
+  const succeeded = await start();
+  assert.equal((await finish(succeeded, "deadline")).status, 204);
+  assert.equal((await finish(succeeded, "completed")).status, 404);
+  const successAt = readMixWorkerRunSummary().lastSuccessAt;
+  assert.ok(successAt);
+
+  const failed = await start();
+  assert.equal((await finish(failed, "bogus")).status, 400);
+  assert.equal((await finish(failed, "vram_unavailable")).status, 204);
+  const running = await start();
+
+  const summary = readMixWorkerRunSummary();
+  assert.equal(summary.lastSuccessAt, successAt);
+  assert.equal(summary.lastFinished?.outcome, "vram_unavailable");
+  assert.equal(summary.lastFinished?.uploaded, 4);
+  assert.equal(
+    summary.lastStartedAt,
+    db.prepare("SELECT started_at FROM mix_worker_runs WHERE id = ?").pluck().get(running),
   );
 });

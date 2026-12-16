@@ -240,7 +240,11 @@ export async function deezerSend(path: string, { priority, ...config }: DeezerRe
   const { data } = await deezerLimiter.schedule(
     () =>
       deezerPause.run(() =>
-        http.get(`${DEEZER_API_URL}${path}`, { ...config, headers: DEEZER_HEADERS }),
+        http.get(`${DEEZER_API_URL}${path}`, {
+          ...config,
+          upstream: "deezer",
+          headers: DEEZER_HEADERS,
+        }),
       ),
     { signal: config.signal, priority },
   );

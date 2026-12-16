@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { clientAddress } from "./middleware/clientAddress.ts";
 import { httpCompress } from "./middleware/compress.ts";
 import { authenticate } from "./middleware/guards.ts";
+import { httpMetrics } from "./middleware/httpMetrics.ts";
 import { rateLimit } from "./middleware/rateLimit.ts";
 import { createRequestFailureLogger } from "./middleware/requestFailureLogger.ts";
 import type { AppEnv } from "./middleware/requestUser.ts";
@@ -26,6 +27,7 @@ const hubSignInStartLimit = rateLimit({
 });
 
 export const app = new Hono<AppEnv>({ strict: false })
+  .use(httpMetrics)
   .use((_c, next) =>
     withLogContext({ req: randomUUID().slice(0, 8) }, () => runInRequestContext(next)),
   )

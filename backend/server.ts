@@ -32,8 +32,11 @@ import {
 } from "./config/serverOwnership.ts";
 import { startMainLogging } from "./services/logs.ts";
 import { movePlaylistFiles } from "./services/playlistFilesystemMigration.ts";
+import { recordUpstreamRequests } from "./services/metrics.ts";
+import { startMetricsServer } from "./services/metricsServer.ts";
 
 startMainLogging();
+recordUpstreamRequests();
 
 process.on("uncaughtException", (error) => {
   logger.error("system", "Uncaught Exception:", error);
@@ -43,6 +46,23 @@ process.on("uncaughtException", (error) => {
 process.on("unhandledRejection", logUnhandledRejection);
 
 const PORT = process.env.PORT || 3001;
+const METRICS_PORT = process.env.AURRAL_METRICS_PORT
+  ? Number(process.env.AURRAL_METRICS_PORT)
+  : null;
+
+if (
+  METRICS_PORT !== null &&
+  (!Number.isInteger(METRICS_PORT) ||
+    METRICS_PORT < 1 ||
+    METRICS_PORT > 65535 ||
+    METRICS_PORT === Number(PORT))
+) {
+  logger.error(
+    "system",
+    "AURRAL_METRICS_PORT must be a port from 1 to 65535 that is not the app port (PORT)",
+  );
+  process.exit(1);
+}
 
 try {
   getEnvApiKey();
@@ -87,6 +107,10 @@ if (process.env.OIDC_ONLY === "true" && !isOidcEnabled()) {
 
 const httpServer = createServer(getRequestListener(app.fetch, { overrideGlobalObjects: false }));
 websocketService.initialize(httpServer);
+const metricsServer =
+  METRICS_PORT === null
+    ? null
+    : startMetricsServer(METRICS_PORT, process.env.AURRAL_HOST || undefined);
 
 const stopPlaylistStatusBroadcasts = startPlaylistStatusBroadcasts();
 
@@ -102,6 +126,7 @@ const gracefulShutdown = async (signal: NodeJS.Signals | "disconnect") => {
   await Promise.all([shutdownJobWorkers({ timeoutMs: 5000 }), stopManagedSlskd()]);
   await stopConnect();
   await stopShareListener();
+  metricsServer?.close();
   await new Promise<void>((resolve) => {
     httpServer.close(() => resolve());
   });

@@ -1,6 +1,7 @@
 import { setPlaybackActive } from "./playbackActivity.ts";
 import { MEDIA_WORKER_GROUP, WORKER_GROUPS } from "./jobs/groups.ts";
 import { logger, safeLogDiagnostic, startLogSink } from "./logger.ts";
+import { recordUpstreamRequests } from "./metrics.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { isRecord } from "../../lib/isRecord.ts";
 import { isOwnKey } from "../../lib/ownKey.ts";
@@ -30,6 +31,7 @@ if (isMediaWorker) {
 } else {
   (await import("./logs.ts")).startWorkerLogging();
 }
+recordUpstreamRequests();
 
 const runtime = isMediaWorker
   ? null

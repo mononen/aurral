@@ -69,7 +69,12 @@ async function login(settings: Settings) {
   const response = await http.post(
     `${settings.url}/api/v2/auth/login`,
     new URLSearchParams({ username: settings.username, password: settings.password }),
-    { headers: { Referer: settings.url }, timeoutMs: 15000, okStatus: () => true },
+    {
+      upstream: "qbittorrent",
+      headers: { Referer: settings.url },
+      timeoutMs: 15000,
+      okStatus: () => true,
+    },
   );
   if (response.status === 403)
     throw new Error("qBittorrent blocked Aurral after too many failed sign-ins");
@@ -121,6 +126,7 @@ export class QbittorrentClient {
     const response = await http.request(`${settings.url}${path}`, {
       timeoutMs: 30000,
       ...options,
+      upstream: "qbittorrent",
       headers: { Referer: settings.url, ...(cookie && { Cookie: cookie }) },
       okStatus: () => true,
     });

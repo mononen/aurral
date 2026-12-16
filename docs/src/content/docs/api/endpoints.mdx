@@ -551,6 +551,8 @@ check for the `automix` feature first.
 | `GET`  | `/api/mix/worker/source/:mediaFileId`   | Download the original file for analysis. Admins only                                                           |
 | `PUT`  | `/api/mix/worker/assets/:mediaFileId`   | Upload `analysis`, `codec` and both stems as multipart, up to 300 MB. `409` when the file changed. Admins only |
 | `POST` | `/api/mix/worker/failures/:mediaFileId` | Record a failed analysis with `analyzerVersion` and `error`. A file stops listing after three. Admins only     |
+| `POST` | `/api/mix/worker/runs`                  | Record the start of a worker run. Returns `runId`. Admins only                                                 |
+| `PUT`  | `/api/mix/worker/runs/:runId`           | Record the end of a run: `outcome` and the `uploaded`, `failed` and `sourceChanged` file counts. Admins only   |
 
 When `status` is `ready`, `analysis` follows `lib/automix/analysis.ts` and
 `stems` is `null` or holds `codec`, `vocalsUrl` and `drumsUrl`, relative to the

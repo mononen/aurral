@@ -74,6 +74,11 @@ import {
 import { deferForInactiveOwner } from "./downloadJobs/playlistOwnerStatus.ts";
 import { createSearchResultCache } from "./downloadJobs/searchResultCache.ts";
 import createCache from "./apiClients/simpleCache.ts";
+import {
+  recordSourceDownloadFailed,
+  recordSourceDownloadStarted,
+  recordSourceSearch,
+} from "./metrics.ts";
 import type { SoulseekSearchItem, TrackSearchContext } from "./downloadJobs/trackSearchQueries.ts";
 import type { SearchTrackRequest } from "./trackMatching/trackIdentity.ts";
 import {
@@ -774,6 +779,19 @@ async function cleanupEmptyAncestors(dir: string, rootBoundary: string | null | 
   }
 }
 
+const FAILED_DOWNLOAD_OUTCOMES: Record<string, "download_error" | "rejected"> = {
+  enqueue_failed: "download_error",
+  transfer_failed: "download_error",
+  transfer_timeout: "download_error",
+  missing_file: "download_error",
+  validation_failed: "rejected",
+};
+
+function recordFailedDownload(status: string) {
+  const failure = FAILED_DOWNLOAD_OUTCOMES[status];
+  if (failure) recordSourceDownloadFailed("slskd", failure);
+}
+
 function recordPayloadOutcome(
   job: SlskdJob | null | undefined,
   payload: SlskdPayload,
@@ -781,6 +799,7 @@ function recordPayloadOutcome(
   reason: string | null,
   details: PayloadOutcomeDetails = {},
 ) {
+  recordFailedDownload(status);
   recordSlskdTransferOutcome({
     job,
     candidate: details.candidate || getPayloadCandidate(payload),
@@ -1338,7 +1357,7 @@ async function beginSlskdSearchPayload(
   return { handled: false as const, payload: current };
 }
 
-function dispatchSearchStepResult(params: {
+async function dispatchSearchStepResult(params: {
   payload: SlskdPayload;
   job: SlskdJob;
   helpers: SlskdHelpers;
@@ -1352,29 +1371,35 @@ function dispatchSearchStepResult(params: {
   }
   if (step.payload) return step.payload;
   const searchId = payload.searchId || step.searchIds[0] || null;
-  if (context.albumJobs) {
-    return finalizeAlbumSearchStep(
-      payload,
-      job,
-      helpers,
-      step.aggregated,
-      searchId,
-      step.searchIds,
-      step.failure,
-      context.searchOptions,
-    );
-  }
-  return finalizeTrackSearchStep({
-    payload,
-    job,
-    helpers,
-    aggregated: step.aggregated,
-    searchId,
-    searchIds: step.searchIds,
-    queryCount: step.queryCount,
-    failure: step.failure,
-    context,
-  });
+  const next = await (context.albumJobs
+    ? finalizeAlbumSearchStep(
+        payload,
+        job,
+        helpers,
+        step.aggregated,
+        searchId,
+        step.searchIds,
+        step.failure,
+        context.searchOptions,
+      )
+    : finalizeTrackSearchStep({
+        payload,
+        job,
+        helpers,
+        aggregated: step.aggregated,
+        searchId,
+        searchIds: step.searchIds,
+        queryCount: step.queryCount,
+        failure: step.failure,
+        context,
+      }));
+  recordSearch(next, step.failure);
+  return next;
+}
+
+function recordSearch(next: PipelinePayload | null, failure: string | undefined) {
+  if (next?.phase === "download") recordSourceSearch("slskd", "found");
+  else recordSourceSearch("slskd", failure ? "error" : "no_results");
 }
 
 async function handleSearch(payload: SlskdPayload, helpers: SlskdHelpers) {
@@ -1472,6 +1497,7 @@ async function handleAlbumDownload(
     }
     return failOrContinueAlbumDownload(payload, job, helpers, safeLogDiagnostic(error));
   }
+  if (!submission.cancelled) recordSourceDownloadStarted("slskd");
   if (submission.cancelled || !isPipelinePayloadActive(payload)) return null;
   return {
     ...payload,
@@ -1567,6 +1593,7 @@ async function handleSingleTrackDownload(
       helpers,
     });
   }
+  if (!submission.cancelled) recordSourceDownloadStarted("slskd");
   if (submission.cancelled || !isPipelinePayloadActive(payload)) return null;
   const result = submission.result;
   const eventOffset =

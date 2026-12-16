@@ -170,6 +170,7 @@ export class NzbgetClient {
         id: Date.now(),
       },
       {
+        upstream: "nzbget",
         timeoutMs: 45000,
         basicAuth: buildAuthFromCredentials(username, password),
         headers: {
