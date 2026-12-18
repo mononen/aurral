@@ -18,7 +18,7 @@ const entry = (id: number, patch: Partial<QueueEntry> = {}): QueueEntry => ({
   ...patch,
 });
 
-const state = { preview: null, repeatMode: "off" } as const;
+const state = { repeatMode: "off" } as const;
 
 test("Blend transition needs Blend on, a full library track pair and a natural advance", () => {
   const a = entry(1);
@@ -41,8 +41,8 @@ test("Blend transition needs Blend on, a full library track pair and a natural a
   for (const repeatMode of ["one", "smart"] as const) {
     assert.deepEqual(mixOptions({ ...state, repeatMode }, a, b, false, true, 0), off);
   }
-  const preview = { track: a, position: 0, playing: true };
-  assert.deepEqual(mixOptions({ ...state, preview }, a, b, false, true, 0), off);
+  assert.deepEqual(mixOptions(state, entry(1, { isPreview: true }), b, false, true, 0), off);
+  assert.deepEqual(mixOptions(state, a, entry(2, { isPreview: true }), false, true, 0), off);
   assert.ok(mixOptions({ ...state, repeatMode: "all" }, a, b, false, true, 0).transition);
 });
 

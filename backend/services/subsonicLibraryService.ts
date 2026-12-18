@@ -1,3 +1,5 @@
+import { browsePlaylistSource, playlistSourceIdentity } from "../../lib/browsePlaylists.ts";
+import { playlistTasteKey } from "../../lib/tasteProfile.ts";
 import { getStarsChangedStmt, touchStars } from "./starChanges.ts";
 import * as v from "valibot";
 import { lenientCount, lenientText } from "./integrationData.ts";
@@ -37,11 +39,7 @@ import { getLibraryArtwork } from "./libraryArtwork.ts";
 import { buildImageProxyUrl, warmPublicImageUrl } from "./imageProxyService.ts";
 import { downloadTracker } from "./downloadJobs/downloadTracker.ts";
 import type { DownloadJob } from "./downloadJobs/downloadTracker.ts";
-import type {
-  FlowConfig,
-  StaticPlaylist,
-  StaticPlaylistUpdates,
-} from "./playlists/flowPlaylistConfig.ts";
+import type { StaticPlaylist, StaticPlaylistUpdates } from "./playlists/flowPlaylistConfig.ts";
 import type { PlaylistTrack, PlaylistTrackInput } from "./playlists/playlistTracks.ts";
 import { flowPlaylistConfig, isSyncedStaticPlaylist } from "./playlists/flowPlaylistConfig.ts";
 import { listPlaylistMembers } from "./playlists/playlistMembers.ts";
@@ -1268,6 +1266,13 @@ function resolvePlaylistSongEntry(
   );
   return {
     song,
+    playlistKey: playlistTasteKey(
+      kind === "flow"
+        ? { type: "flow", id: playlist.id }
+        : playlistSourceIdentity(
+            ("importSource" in playlist && browsePlaylistSource(playlist.importSource)) || playlist,
+          ),
+    ),
     trackId: owned ? idFor("song", owned.track.identityKey) : song.id,
     entry: owned ? { trackId: owned.track.id } : { jobId: job.id },
     albumMbid: owned ? playlistCopyAlbum(owned, job)?.releaseGroupMbid : job.albumMbid,
@@ -1579,26 +1584,17 @@ const trackFromJob = (job: DownloadJob | null | undefined) => {
   );
 };
 
-// Batch callers pass one map per viewer: their songs come from few playlists, and loading a
-// large playlist once per song blocked the event loop for seconds.
-type PlaylistsSeen = Map<string, FlowConfig | StaticPlaylist | null>;
-
 const resolvePlaylistSong = (
   user: PlaylistViewer,
   value: string,
-  playlistsSeen: PlaylistsSeen = new Map(),
+  findPlaylist = playlistFromId,
 ) => {
   const parsed = parseId(value);
   if (!parsed || !["flow-song", "shared-song"].includes(parsed.kind)) return null;
   const separator = parsed.key.indexOf(":");
   if (separator < 1) return null;
   const kind = parsed.kind === "flow-song" ? "flow" : "shared";
-  const playlistId = idFor(kind, parsed.key.slice(0, separator));
-  let playlist = playlistsSeen.get(playlistId);
-  if (playlist === undefined) {
-    playlist = playlistFromId(user, playlistId);
-    playlistsSeen.set(playlistId, playlist);
-  }
+  const playlist = findPlaylist(user, idFor(kind, parsed.key.slice(0, separator)));
   if (!playlist) return null;
   const job = jobForPlaylistSongKey(playlist, parsed.kind, parsed.key.slice(separator + 1));
   if (!playlistOwnsJob(playlist, job) && job?.playlistType !== "library") return null;
@@ -1619,9 +1615,8 @@ const resolveSubsonicTracks = (user: SubsonicUser, values: readonly string[]) =>
   );
   const songRequests: { index: number; parsed: { kind: "song"; key: string; albumId?: number } }[] =
     [];
-  const playlistsSeen: PlaylistsSeen = new Map();
   for (const [index, value] of values.entries()) {
-    const playlistSong = resolvePlaylistSong(user, value, playlistsSeen);
+    const playlistSong = resolvePlaylistSong(user, value);
     if (playlistSong) {
       results[index] = playlistSong;
       continue;
@@ -1721,15 +1716,19 @@ const libraryStarRows = <T extends StarKey>(
   user: PlaylistViewer | ((row: T) => PlaylistViewer),
   rows: T[],
 ) => {
-  // A per-row viewer can differ from row to row, so only a single viewer shares lookups.
-  const playlistsSeen: PlaylistsSeen | undefined =
-    typeof user === "function" ? undefined : new Map();
+  // Favorite counts can include multiple viewers with different access to the same playlist.
+  const playlists = new Map<string, ReturnType<typeof playlistFromId>>();
+  const findPlaylist: typeof playlistFromId = (viewer, id) => {
+    const key = `${viewer?.id}:${viewer?.role}:${id}`;
+    if (!playlists.has(key)) playlists.set(key, playlistFromId(viewer, id));
+    return playlists.get(key) ?? null;
+  };
   const playlistSongs = rows.map((row) =>
     ["flow-song", "shared-song"].includes(row.entity_kind)
       ? resolvePlaylistSong(
           typeof user === "function" ? user(row) : user,
           idFor(row.entity_kind, row.entity_key),
-          playlistsSeen,
+          findPlaylist,
         )
       : null,
   );

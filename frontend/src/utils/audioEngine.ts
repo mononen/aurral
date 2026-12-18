@@ -19,6 +19,7 @@ export type AudioOutputEngineSnapshot = {
 };
 
 type OutputCapableAudio = HTMLAudioElement & {
+  mozCaptureStream?: () => MediaStream;
   sinkId?: string;
   setSinkId?: (sinkId: string) => Promise<void>;
   webkitShowPlaybackTargetPicker?: () => void;
@@ -39,7 +40,19 @@ type AudioHandlers = {
 
 export type AudioPlayAttemptResult = "playing" | "blocked" | "failed" | "paused";
 
+type LoadOptions = AudioHandlers & {
+  src: string;
+  isPreview?: boolean;
+  fullPreviewSrc?: string;
+  autoplay?: boolean;
+  duration?: number;
+  startAt?: number;
+  transition?: Transition | null;
+  canTranscode?: boolean;
+};
+
 type AudioEntry = {
+  fallbackSrc?: string;
   src: string;
   duration: number;
   wantsPlay: boolean;
@@ -75,6 +88,7 @@ const IDLE_SNAPSHOT: AudioSnapshot = {
 const LEVELING_TARGET_LUFS = -14;
 const LOUDNESS_HEADER = "X-Aurral-Loudness";
 const HAVE_METADATA = 1;
+const PREVIEW_START_SECONDS = 5;
 
 export function levelingGain(lufs: number) {
   return Math.min(1, 10 ** ((LEVELING_TARGET_LUFS - lufs) / 20));
@@ -85,7 +99,7 @@ function isOwnStream(src: string) {
     const url = new URL(src, window.location.href);
     return (
       url.origin === new URL(API_BASE_URL, window.location.href).origin &&
-      !/\/deezer\/preview(?:\/|$)/i.test(url.pathname)
+      !/\/(?:deezer\/preview|previews)(?:\/|$)/i.test(url.pathname)
     );
   } catch {
     return false;
@@ -277,6 +291,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
   function trackTime(position: number, jumped: boolean) {
     const entry = current;
     if (!entry) return;
+    if (entry.fallbackSrc && position >= PREVIEW_START_SECONDS) entry.fallbackSrc = undefined;
     if (jumped) {
       entry.tracker.seeking();
       emitSeek();
@@ -345,6 +360,17 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     listen("error", () => {
       const entry = current;
       if (!entry) return;
+      if (entry.fallbackSrc) {
+        entry.src = entry.fallbackSrc;
+        entry.fallbackSrc = undefined;
+        entry.startAt = 0;
+        entry.loaded = false;
+        entry.playing = false;
+        entry.loading = entry.wantsPlay;
+        if (entry.handlers) entry.handlers.onPlayed = undefined;
+        loadStream(entry);
+        return;
+      }
       entry.loading = false;
       smart.restore(false);
       entry.playing = false;
@@ -393,6 +419,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     stopMix();
     if (!node.isConnected) document.body.append(node);
     node.muted = muted;
+    node.crossOrigin = isOwnStream(entry.src) ? "anonymous" : null;
     if (entry.wantsPlay) node.src = entry.src;
     else node.removeAttribute("src");
     node.load();
@@ -487,6 +514,29 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     } else loadStream(entry);
   }
 
+  function createEntry(options: LoadOptions): AudioEntry {
+    const { onEnd, onStart, onLoadError, onPlayBlocked } = options;
+    const src = options.fullPreviewSrc ?? options.src;
+    const onPlayed = options.isPreview && !options.fullPreviewSrc ? undefined : options.onPlayed;
+    const autoplay = options.autoplay ?? true;
+    const cachedLufs = loudnessCache.get(src);
+    return {
+      fallbackSrc: options.fullPreviewSrc ? options.src : undefined,
+      src,
+      duration: options.duration ?? 0,
+      wantsPlay: autoplay,
+      startAt: options.startAt ?? 0,
+      loaded: false,
+      loading: autoplay,
+      playing: false,
+      started: false,
+      handlers: { onEnd, onStart, onPlayed, onLoadError, onPlayBlocked },
+      gain: cachedLufs === undefined ? null : levelingGain(cachedLufs),
+      loudness: takeLoudnessFor(src),
+      tracker: createPlayTracker(),
+    };
+  }
+
   return {
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -522,38 +572,10 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
       outputNode.webkitShowPlaybackTargetPicker();
       return true;
     },
-    load(
-      options: AudioHandlers & {
-        src: string;
-        isPreview?: boolean;
-        autoplay?: boolean;
-        duration?: number;
-        startAt?: number;
-        transition?: Transition | null;
-        canTranscode?: boolean;
-      },
-    ) {
-      const { src, onEnd, onStart, onPlayed, onLoadError, onPlayBlocked } = options;
-      const autoplay = options.autoplay ?? true;
-      const startAt = options.startAt ?? 0;
-      const loudness = takeLoudnessFor(src);
-      const cachedLufs = loudnessCache.get(src);
-      const entry: AudioEntry = {
-        src,
-        duration: options.duration ?? 0,
-        wantsPlay: autoplay,
-        startAt,
-        loaded: false,
-        loading: autoplay,
-        playing: false,
-        started: false,
-        handlers: { onEnd, onStart, onPlayed, onLoadError, onPlayBlocked },
-        gain: cachedLufs === undefined ? null : levelingGain(cachedLufs),
-        loudness,
-        tracker: createPlayTracker(),
-      };
+    load(options: LoadOptions) {
+      const entry = createEntry(options);
       const canTranscode = options.canTranscode ?? false;
-      smart.setTrack(!options.isPreview && isOwnStream(src) ? src : null, canTranscode);
+      smart.setTrack(!options.isPreview && isOwnStream(entry.src) ? entry.src : null, canTranscode);
       current = entry;
       requestLoudness(entry);
       levelWhenKnown(entry);
@@ -565,6 +587,17 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     setSmartRepeat(enabled: boolean) {
       smartRepeat = enabled;
       syncRepeat();
+    },
+    afterListening(seconds: number, callback: () => void, signal: AbortSignal) {
+      const entry = current;
+      if (!entry || signal.aborted) return;
+      const check = () => {
+        if (current !== entry || !entry.playing || entry.tracker.listened < seconds) return;
+        node.removeEventListener("timeupdate", check);
+        callback();
+      };
+      node.addEventListener("timeupdate", check, { signal });
+      check();
     },
     preload(src: string) {
       if (!src || current?.src === src || preloaded?.src === src) return;
@@ -631,6 +664,16 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
         node.currentTime = target;
       } catch {}
       emitSeek();
+    },
+    capturePlayback() {
+      if (!current || smart.active || outputSnapshot.airplayWireless) return null;
+      const capture =
+        typeof node.captureStream === "function" ? node.captureStream : outputNode.mozCaptureStream;
+      try {
+        return capture?.call(node) ?? null;
+      } catch {
+        return null;
+      }
     },
     getPosition() {
       if (!current) return 0;

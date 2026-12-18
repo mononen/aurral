@@ -17,5 +17,6 @@ README.md
 
 .scratch
 .eden
+.eden-tests
 **/.wrangler
 /mix-worker/

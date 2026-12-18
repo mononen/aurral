@@ -15,7 +15,7 @@ const [
   store,
   { dbOps, userOps },
   { flowPlaylistConfig: config, invalidateFlowPlaylistConfigCache },
-  { smartTracks, smartOptions },
+  { smartTracks, smartOptions, smartValues },
   { getMetadataBaseUrl },
   { api },
   { syncStaticPlaylistImportHere },
@@ -141,6 +141,8 @@ test("rules intersect indexed tags, local catalog data, measured audio and this 
       staleUntil: Date.now() + 20000,
     });
   const { hidden } = smartOptions(user.id);
+  assert.deepEqual(smartValues({ field: "similar" }).values, ["Muse"]);
+  assert.deepEqual(smartValues({ field: "label" }).values, ["XL"]);
   assert(!hidden.includes("mood"));
   assert(hidden.includes("key"));
   assert.deepEqual(
@@ -166,6 +168,55 @@ test("rules intersect indexed tags, local catalog data, measured audio and this 
       { field: "rate", op: "at least", value: "48" },
     ).sort(),
     ["Everything", "Idioteque"],
+  );
+});
+
+test("rule choices search local values, split individual credits and respect playlist access", async () => {
+  const id = song("Everything");
+  song("Idioteque");
+  song("Shared", "friend", "Remote");
+  song("Unavailable", "readonly", "Offline");
+  db.prepare(
+    "UPDATE library_media_files SET available=0 WHERE path='/music/Unavailable.flac'",
+  ).run();
+  db.prepare("UPDATE library_tracks SET metadata_json=? WHERE id=?").run(
+    JSON.stringify({ tags: { producers: ["Nigel Godrich", "Radiohead"], releaseCountry: "GB" } }),
+    id,
+  );
+  const values = async (query: string) => {
+    const response = await route().request(base + "/values?" + query);
+    assert.equal(response.status, 200);
+    return (await response.json()).values;
+  };
+  assert.deepEqual(await values("field=artist"), ["Radiohead"]);
+  assert.deepEqual(await values("field=title&q=THIN"), ["Everything"]);
+  assert.deepEqual(await values("field=genre&q=rock"), ["Art rock"]);
+  assert.deepEqual(await values("field=credits&role=producers"), ["Nigel Godrich", "Radiohead"]);
+  assert.deepEqual(await values("field=credits&role=lyricists"), []);
+  assert.deepEqual(await values("field=country&q=kingdom"), ["GB"]);
+  assert.deepEqual(await values("field=artist&q=zz"), []);
+  assert.equal((await route().request(base + "/values?field=plays")).status, 400);
+  assert.equal((await route().request(base + "/values?field=credits&role=unknown")).status, 400);
+  assert.equal(
+    (await route(listener("blocked", false)).request(base + "/values?field=artist")).status,
+    403,
+  );
+});
+
+test("value pages preserve names and only split fields that support multiple selections", () => {
+  song("Bachelorette", "readonly", "Björk");
+  song("Let's Eat Grandma", "aurral", "Tyler, The Creator");
+  assert.deepEqual(smartValues({ field: "artist", q: "bjork" }).values, ["Björk"]);
+  assert.deepEqual(smartValues({ field: "artist", offset: 1 }), {
+    values: ["Tyler, The Creator"],
+    more: false,
+  });
+  assert.deepEqual(
+    list(
+      { field: "artist", op: "is", value: "Tyler, The Creator" },
+      { field: "format", op: "is", value: "mp3, flac" },
+    ),
+    ["Let's Eat Grandma"],
   );
 });
 
@@ -278,4 +329,108 @@ test("preview, save, edit and refresh only reference local files and never queue
   await syncStaticPlaylistImportHere({ playlistId, user, force: true });
   assert.equal(saved().tracks.length, 0);
   assert.deepEqual(db.prepare("SELECT id FROM download_jobs").all(), []);
+});
+
+test("library facets summarize genres, decades and listener history and group multiple artists or decades", () => {
+  const now = Date.now();
+  const old = now - 60 * 86400000;
+  function addTrack(
+    title: string,
+    artistName: string,
+    genre: string,
+    releaseDate: string,
+    createdAt: number,
+  ) {
+    const artist = store.upsertLibraryArtist({
+      identityKey: artistName,
+      name: artistName,
+      mbid: artistName,
+      metadata: { genres: [genre] },
+    });
+    const album = store.upsertLibraryAlbum({
+      identityKey: artistName + releaseDate,
+      artistId: artist.id,
+      title: artistName + " LP",
+      releaseDate,
+    });
+    const track = store.upsertLibraryTrack({
+      identityKey: title,
+      title,
+      artistName,
+    });
+    store.linkLibraryAlbumTrack({ trackId: track.id, albumId: album.id, trackNumber: 1 });
+    store.upsertLibraryMediaFile({
+      trackId: track.id,
+      albumId: album.id,
+      source: "aurral",
+      path: "/music/" + title + ".flac",
+      format: "flac",
+      durationMs: 210000,
+    });
+    db.prepare("UPDATE library_media_files SET created_at=? WHERE track_id=?").run(
+      createdAt,
+      track.id,
+    );
+    return track.id;
+  }
+
+  addTrack("Disorder", "Joy Division", "Post-Punk", "1980-05-01", old);
+  addTrack("Alison", "Slowdive", "Shoegaze", "1993-06-01", old);
+  addTrack("Souvlaki", "Slowdive", "Shoegaze", "1993-06-01", now);
+  addTrack("Archangel", "Burial", "Electronic", "2007-11-05", now);
+  song("FriendSong", "friend", "Remote");
+
+  db.prepare(
+    "INSERT INTO subsonic_stars(user_id,entity_kind,entity_key,created_at) VALUES(?,'song','Alison',?)",
+  ).run(user.id, now);
+  db.prepare(
+    "INSERT INTO play_events(user_id,track_id,title,artist,played_at,source,created_at) VALUES(?,?,?,'Slowdive',?,'test',0)",
+  ).run(user.id, "1", "Alison", now);
+  db.prepare(
+    "INSERT INTO play_events(user_id,track_id,title,artist,played_at,source,created_at) VALUES(?,?,?,'Joy Division',?,'test',0)",
+  ).run(user.id, "2", "Disorder", old);
+
+  const { library } = smartOptions(user.id, now);
+  assert.equal(library.total, 4);
+  assert.deepEqual(library.genres, [
+    { name: "Shoegaze", count: 2 },
+    { name: "Electronic", count: 1 },
+    { name: "Post-Punk", count: 1 },
+  ]);
+  assert.equal(library.genreTotal, 3);
+  assert.deepEqual(library.decades, [
+    { decade: 1980, count: 1 },
+    { decade: 1990, count: 2 },
+    { decade: 2000, count: 1 },
+  ]);
+  assert.deepEqual(library.yearRange, [1980, 2007]);
+  assert.deepEqual(library.listening, {
+    favorites: 1,
+    notPlayedRecently: 3,
+    neverPlayed: 2,
+    addedRecently: 2,
+  });
+
+  assert.deepEqual(
+    list(
+      { field: "year", op: "between", value: "1980", to: "1989" },
+      { field: "year", op: "between", value: "2000", to: "2009" },
+    ).sort(),
+    ["Archangel", "Disorder"],
+  );
+  assert.deepEqual(
+    list(
+      { field: "artist", op: "is", value: "Joy Division" },
+      { field: "artist", op: "is", value: "Burial" },
+    ).sort(),
+    ["Archangel", "Disorder"],
+  );
+  assert.deepEqual(
+    list(
+      { field: "artist", op: "is", value: "Slowdive" },
+      { field: "artist", op: "is", value: "Burial" },
+      { field: "year", op: "between", value: "1990", to: "1999" },
+    ).sort(),
+    ["Alison", "Souvlaki"],
+  );
 });

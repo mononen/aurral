@@ -1816,6 +1816,80 @@ const recordMixWorkerRuns: Migration = (db) =>
     );
   `);
 
+const trackMissedUpgrades: Migration = (db) => {
+  const hasColumn = db
+    .prepare<[string]>("SELECT 1 FROM pragma_table_info('download_jobs') WHERE name = ?")
+    .get("quality_upgrade_misses");
+  if (!hasColumn) {
+    db.exec(
+      "ALTER TABLE download_jobs ADD COLUMN quality_upgrade_misses INTEGER NOT NULL DEFAULT 0",
+    );
+  }
+};
+
+const separateTasteFromHistory: Migration = (db) => {
+  const hasColumn = db
+    .prepare("SELECT 1 FROM pragma_table_info('play_events') WHERE name = 'include_in_taste'")
+    .get();
+  if (!hasColumn)
+    db.exec("ALTER TABLE play_events ADD COLUMN include_in_taste INTEGER NOT NULL DEFAULT 1");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS taste_exclusions (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      item_key TEXT NOT NULL,
+      PRIMARY KEY (user_id, item_key)
+    ) WITHOUT ROWID;
+    CREATE VIEW IF NOT EXISTS taste_plays AS SELECT * FROM play_events WHERE include_in_taste = 1;
+  `);
+};
+
+const rememberExcludedScrobbles: Migration = (db) => {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS excluded_scrobbles (
+      event_id INTEGER NOT NULL REFERENCES play_events(id) ON DELETE CASCADE,
+      provider TEXT NOT NULL,
+      account TEXT NOT NULL,
+      PRIMARY KEY (event_id, provider)
+    ) WITHOUT ROWID;
+  `);
+};
+
+const rememberEditorialImpressions: Migration = (db) => {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS editorial_impressions (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      playlist_id TEXT NOT NULL,
+      last_shown_at INTEGER NOT NULL DEFAULT 0,
+      shown_count INTEGER NOT NULL DEFAULT 0,
+      last_opened_at INTEGER NOT NULL DEFAULT 0,
+      last_played_at INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (user_id, playlist_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS idx_editorial_impressions_user_shown
+      ON editorial_impressions(user_id, last_shown_at);
+  `);
+};
+
+const addPluginUserTables: Migration = (db) => {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS plugin_user_settings (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      plugin_id TEXT NOT NULL REFERENCES plugins(id) ON DELETE CASCADE,
+      settings TEXT NOT NULL DEFAULT '',
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, plugin_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS plugin_user_preferences (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      plugin_id TEXT NOT NULL REFERENCES plugins(id) ON DELETE CASCADE,
+      pinned INTEGER NOT NULL DEFAULT 0,
+      hidden_placements TEXT NOT NULL DEFAULT '[]',
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, plugin_id)
+    ) WITHOUT ROWID;
+  `);
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1890,8 +1964,14 @@ export const migrations: Migration[] = [
   storeAudioProfiles,
   smartOrganizePlaylists,
   indexSmartPlaylists,
+  // Fork migrations stay where deployed databases already counted them; upstream ones follow.
   storeMixAssets,
   recordMixWorkerRuns,
+  trackMissedUpgrades,
+  separateTasteFromHistory,
+  rememberExcludedScrobbles,
+  rememberEditorialImpressions,
+  addPluginUserTables,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

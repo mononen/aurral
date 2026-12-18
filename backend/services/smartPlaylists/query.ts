@@ -1,9 +1,15 @@
+import * as v from "valibot";
 import {
   smartGroups,
+  smartValueLabel,
+  type SmartTextField,
+  type SmartRule,
   creditRoles,
   type SmartField,
   type SmartRecipe,
 } from "../../../lib/smartPlaylist.ts";
+import { searchKey } from "../../../lib/searchText.ts";
+import { getLibraryGenres, getLibraryGenreStats } from "../libraryQuery/genres.ts";
 import { db } from "../../config/db-sqlite.ts";
 import { audioAnalysisEnabled } from "../../config/constants.ts";
 import type { AudioProfilesRow, LibraryTracksRow } from "../../db/rows.ts";
@@ -11,7 +17,7 @@ import { getMetadataBaseUrl } from "../providers/metadataProvider.ts";
 import { queueTrackLookup } from "../queueTracks.ts";
 import { profileBytes, readFeatures } from "../audioProfiles/profile.ts";
 import { distance, profileNormalizer } from "../soundGroups/profile.ts";
-import { columns, owned, performer, ruleSql, type Bindings } from "./rules.ts";
+import { columns, fieldSql, owned, performer, ruleSql, type Bindings } from "./rules.ts";
 
 type Selection = Pick<LibraryTracksRow, "id"> & { album: number };
 const sources = `FROM library_media_files f JOIN library_tracks t ON t.id=f.track_id
@@ -81,6 +87,27 @@ function hydrate(rows: Selection[]) {
   return rows.flatMap((row) => lookup(row.id, row.album) ?? []);
 }
 
+function combineRules(recipe: SmartRecipe, bindings: Bindings) {
+  if (!recipe.rules.length) return null;
+  if (recipe.match === "any") {
+    return (
+      "(" + recipe.rules.map((rule, i) => "(" + ruleSql(rule, i, bindings) + ")").join(" OR ") + ")"
+    );
+  }
+  const artists: string[] = [];
+  const years: string[] = [];
+  const rest: string[] = [];
+  recipe.rules.forEach((rule, i) => {
+    const clause = "(" + ruleSql(rule, i, bindings) + ")";
+    if (rule.field === "artist" && rule.op === "is") artists.push(clause);
+    else if (rule.field === "year" && rule.op === "between") years.push(clause);
+    else rest.push(clause);
+  });
+  if (artists.length) rest.push("(" + artists.join(" OR ") + ")");
+  if (years.length) rest.push("(" + years.join(" OR ") + ")");
+  return "(" + rest.join(" AND ") + ")";
+}
+
 export function smartTracks(user: number, recipe: SmartRecipe, now = Date.now()) {
   const bindings: Bindings = {
     user,
@@ -90,11 +117,11 @@ export function smartTracks(user: number, recipe: SmartRecipe, now = Date.now())
     cap: recipe.perArtist ?? recipe.limit,
     seeds: JSON.stringify(recipe.seeds),
   };
-  const rules = recipe.rules.map((rule, i) => "(" + ruleSql(rule, i, bindings) + ")");
+  const combined = combineRules(recipe, bindings);
   const sound = recipe.seeds.length > 0;
   if (sound && !prepareSound(recipe.seeds)) return [];
   const where = [owned];
-  if (rules.length) where.push("(" + rules.join(recipe.match === "all" ? " AND " : " OR ") + ")");
+  if (combined) where.push(combined);
   if (sound) where.push("t.id NOT IN (SELECT value FROM json_each(@seeds))", hasProfile);
   const by = sound ? "smart_distance(audio.bpm,audio.features)" : order[recipe.sort];
   const sort = by.replace(/ DESC$/, "");
@@ -118,6 +145,68 @@ export function seedTracks(search: string, ids: number[]) {
   return hydrate(
     db.prepare<[string], Selection>(sql).all(ids.length ? JSON.stringify(ids) : search),
   );
+}
+
+const pageSize = 40;
+db.function("smart_value_key", { deterministic: true }, (field: unknown, value: unknown) => {
+  if (typeof value !== "string") return "";
+  const label = field === "country" || field === "language" ? smartValueLabel(field, value) : value;
+  return searchKey(label);
+});
+
+export function smartValues({
+  field,
+  role,
+  q = "",
+  offset = 0,
+}: {
+  field: SmartTextField;
+  role?: SmartRule["role"];
+  q?: string;
+  offset?: number;
+}) {
+  const key = searchKey(q);
+  if (field === "genre") {
+    const genres = getLibraryGenreStats({ sourceFilter: "local", availableOnly: true })
+      .map(({ name }) => name)
+      .filter((name) => searchKey(name).includes(key));
+    return {
+      values: genres.slice(offset, offset + pageSize),
+      more: genres.length > offset + pageSize,
+    };
+  }
+
+  const expr = fieldSql(field, role);
+  const packed = [
+    "releaseType",
+    "version",
+    "label",
+    "country",
+    "similar",
+    "credits",
+    "medium",
+    "catalog",
+  ].includes(field);
+  const split = packed
+    ? `SELECT part.value AS value FROM raw, json_each('['||replace(json_quote(raw.val),'|','","')||']') part`
+    : "SELECT val AS value FROM raw";
+  const sql = `WITH raw AS (
+    SELECT DISTINCT CAST(${expr} AS TEXT) AS val ${sources} ${joinFor(expr)} WHERE ${owned}
+  ), choices AS (${split})
+  SELECT DISTINCT value COLLATE NOCASE AS value FROM choices
+  WHERE length(trim(value)) BETWEEN 1 AND 180
+    AND (@q='' OR instr(lower(value),lower(@q)) OR (@key<>'' AND instr(smart_value_key(@field,value),@key)))
+  ORDER BY value COLLATE NOCASE LIMIT @limit OFFSET @offset`;
+  const rows = db.prepare<Bindings, { value: string }>(sql).all({
+    base: getMetadataBaseUrl(),
+    now: Date.now(),
+    field,
+    q,
+    key,
+    offset,
+    limit: pageSize + 1,
+  });
+  return { values: rows.slice(0, pageSize).map((row) => row.value), more: rows.length > pageSize };
 }
 
 function prepareAvailability() {
@@ -181,8 +270,108 @@ function prepareAvailability() {
 
 const availability = prepareAvailability();
 
-export function smartOptions(user: number) {
-  const available = availability.query.get({ user, base: getMetadataBaseUrl(), now: Date.now() });
+const day = 86400000;
+const ownedTracksCte = `WITH owned_tracks AS (
+  SELECT
+    t.id,
+    t.identity_key,
+    t.title,
+    ${performer} AS artist,
+    max(f.created_at) AS created_at,
+    max(CASE WHEN CAST(substr(a.release_date, 1, 4) AS INTEGER) BETWEEN 1900 AND @maxYear
+      THEN CAST(substr(a.release_date, 1, 4) AS INTEGER) END) AS year
+  ${sources}
+  WHERE ${owned}
+  GROUP BY t.id
+)`;
+
+const libraryFacetsQuery = db.prepare<
+  { user: number; cutoff: number; maxYear: number },
+  {
+    total: number;
+    minYear: number | null;
+    maxYear: number | null;
+    favorites: number;
+    notPlayedRecently: number;
+    neverPlayed: number;
+    addedRecently: number;
+    decadesJson: string;
+  }
+>(`${ownedTracksCte},
+  decade_counts AS (
+    SELECT (ot.year / 10) * 10 AS decade, count(*) AS count
+    FROM owned_tracks ot
+    WHERE ot.year IS NOT NULL
+    GROUP BY decade
+    ORDER BY decade ASC
+  )
+  SELECT
+    count(*) AS total,
+    min(ot.year) AS minYear,
+    max(ot.year) AS maxYear,
+    coalesce(sum(CASE WHEN EXISTS(
+      SELECT 1 FROM subsonic_stars s
+      WHERE s.user_id=@user AND s.entity_kind='song' AND s.entity_key=ot.identity_key
+    ) THEN 1 ELSE 0 END), 0) AS favorites,
+    coalesce(sum(CASE WHEN coalesce((
+      SELECT max(p.played_at) FROM play_events p
+      WHERE p.user_id=@user AND p.artist=ot.artist COLLATE NOCASE AND p.title=ot.title COLLATE NOCASE
+    ), 0) < @cutoff THEN 1 ELSE 0 END), 0) AS notPlayedRecently,
+    coalesce(sum(CASE WHEN NOT EXISTS(
+      SELECT 1 FROM play_events p
+      WHERE p.user_id=@user AND p.artist=ot.artist COLLATE NOCASE AND p.title=ot.title COLLATE NOCASE
+    ) THEN 1 ELSE 0 END), 0) AS neverPlayed,
+    coalesce(sum(CASE WHEN ot.created_at >= @cutoff THEN 1 ELSE 0 END), 0) AS addedRecently,
+    coalesce((SELECT json_group_array(json_object('decade', decade, 'count', count)) FROM decade_counts), '[]') AS decadesJson
+  FROM owned_tracks ot`);
+
+const decadesSchema = v.array(v.object({ decade: v.number(), count: v.number() }));
+const emptyFacetsSummary = {
+  total: 0,
+  minYear: null as number | null,
+  maxYear: null as number | null,
+  favorites: 0,
+  notPlayedRecently: 0,
+  neverPlayed: 0,
+  addedRecently: 0,
+  decadesJson: "[]",
+};
+
+function topLibraryGenres() {
+  const allGenres = getLibraryGenres({ source: "local", availableOnly: true });
+  const genres = [...allGenres]
+    .sort((a, b) => (b.songCount ?? 0) - (a.songCount ?? 0) || a.value.localeCompare(b.value))
+    .slice(0, 12)
+    .map(({ value, songCount }) => ({ name: value, count: songCount ?? 0 }));
+  return { genres, genreTotal: allGenres.length };
+}
+
+function libraryFacets(user: number, now: number) {
+  const maxYear = new Date(now).getUTCFullYear() + 1;
+  const cutoff = now - 30 * day;
+  const summary = libraryFacetsQuery.get({ user, cutoff, maxYear }) ?? emptyFacetsSummary;
+  const decades = v.parse(decadesSchema, JSON.parse(summary.decadesJson));
+  const yearRange =
+    summary.minYear != null && summary.maxYear != null
+      ? ([summary.minYear, summary.maxYear] as [number, number])
+      : null;
+
+  return {
+    total: summary.total,
+    ...topLibraryGenres(),
+    decades,
+    yearRange,
+    listening: {
+      favorites: summary.favorites,
+      notPlayedRecently: summary.notPlayedRecently,
+      neverPlayed: summary.neverPlayed,
+      addedRecently: summary.addedRecently,
+    },
+  };
+}
+
+export function smartOptions(user: number, now = Date.now()) {
+  const available = availability.query.get({ user, base: getMetadataBaseUrl(), now });
   const playlists = db
     .prepare<[number, number], { id: string; name: string }>(
       `SELECT id,name FROM playlists WHERE (owner_user_id=? OR id IN (SELECT playlist_id FROM playlist_members WHERE user_id=?)) AND json_extract(import_source_json,'$.provider') IS NOT 'smart' ORDER BY name COLLATE NOCASE`,
@@ -190,5 +379,10 @@ export function smartOptions(user: number) {
     .all(user, user);
   const hidden: SmartField[] = availability.fields.filter((field) => !available?.[field]);
   if (!playlists.length) hidden.push("playlist");
-  return { hidden, playlists, sound: audioAnalysisEnabled && !!available?.bpm };
+  return {
+    hidden,
+    playlists,
+    sound: audioAnalysisEnabled && !!available?.bpm,
+    library: libraryFacets(user, now),
+  };
 }

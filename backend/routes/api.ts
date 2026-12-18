@@ -23,8 +23,10 @@ import mcp from "./mcp.ts";
 import mix from "./mix.ts";
 import onboarding from "./onboarding.ts";
 import lyrics from "./lyrics.ts";
+import previews from "./previews.ts";
 import playEvents from "./playEvents.ts";
 import playQueue from "./playQueue.ts";
+import player from "./player.ts";
 import plex from "./plex.ts";
 import plugins from "./plugins.ts";
 import playlistArtwork from "./playlists/handlers/artwork.ts";
@@ -77,6 +79,7 @@ export const api = new Hono<AppEnv>()
   .route("/", search)
   .route("/", imageProxy)
   .route("/", deezer)
+  .route("/", previews)
   .route("/", settings)
   .route("/", settingsDownloadClients)
   .route("/", updates)
@@ -97,6 +100,7 @@ export const api = new Hono<AppEnv>()
   .route("/", visualizer)
   .route("/", playEvents)
   .route("/", playQueue)
+  .route("/", player)
   .route("/", hubLink)
   .route("/", friendLibraries)
   .route("/", people)

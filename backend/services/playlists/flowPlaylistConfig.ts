@@ -3,6 +3,7 @@ import * as v from "valibot";
 import { smartRecipeSchema } from "../../../lib/smartPlaylist.ts";
 import { randomBytes, randomUUID } from "crypto";
 import { db } from "../../config/db-sqlite.ts";
+import { emitPluginEvent } from "../plugins/pluginEvents.ts";
 import { getDiscoverPlaylistPreset } from "../../config/discoverPlaylistPresets.ts";
 import {
   isImportProvider,
@@ -667,13 +668,17 @@ function rowToTrack(row: PlaylistTracksRow): PlaylistTrack & { membershipId: str
   };
 }
 
+export function parseImportSource(json: string | null) {
+  const raw = parseJson(json);
+  return isRecord(raw) ? normalizeImportSource(raw) : null;
+}
+
 function playlistDetails(row: PlaylistWithMembersRow) {
   const parsedMembers = parseJson(row.members_json);
   const memberUserIds = Array.isArray(parsedMembers)
     ? parsedMembers.filter((id): id is number => typeof id === "number" && Number.isSafeInteger(id))
     : [];
-  const rawImportSource = parseJson(row.import_source_json);
-  const importSource = isRecord(rawImportSource) ? normalizeImportSource(rawImportSource) : null;
+  const importSource = parseImportSource(row.import_source_json);
   return {
     id: row.id || "",
     name: row.name,
@@ -1141,6 +1146,14 @@ export const flowPlaylistConfig = {
       lastRunAt: null,
     });
     saveFlowTx(flow);
+    emitPluginEvent("playlist.created", {
+      playlist: {
+        id: flow.id,
+        name: flow.name,
+        kind: "flow",
+        ownerUserId: flow.ownerUserId,
+      },
+    });
     return flow;
   },
 
@@ -1359,7 +1372,16 @@ export const flowPlaylistConfig = {
       importedAt: Date.now(),
       createdAt: Date.now(),
     });
-    return saveStaticPlaylistTx(playlist);
+    const saved = saveStaticPlaylistTx(playlist);
+    emitPluginEvent("playlist.created", {
+      playlist: {
+        id: saved.id,
+        name: saved.name,
+        kind: "playlist",
+        ownerUserId: saved.ownerUserId,
+      },
+    });
+    return saved;
   },
 
   appendStaticPlaylistTracks(
