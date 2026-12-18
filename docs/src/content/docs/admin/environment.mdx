@@ -82,6 +82,14 @@ Set most options in the web UI. Use these variables in your Compose file when yo
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `AURRAL_METRICS_PORT` | Set a port to serve Prometheus metrics at `/metrics` on it, apart from the app port. Off by default. The endpoint has no sign-in, so do not expose this port outside your network. It uses the `AURRAL_HOST` address. |
 
+## Profiling
+
+| Variable                          | Purpose                                                                                                                                                                                                                                                                                               |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PYROSCOPE_SERVER_ADDRESS`        | Set the URL of a [Grafana Pyroscope](https://grafana.com/oss/pyroscope/) server (for example `http://pyroscope:4040`) to send it wall-clock and heap profiles of the server and the background workers. Off by default. Profiles have the labels `service_name` (`aurral`), `process`, and `version`. |
+| `PYROSCOPE_APPLICATION_NAME`      | Set the `service_name` of the profiles. The default is `aurral`.                                                                                                                                                                                                                                      |
+| `PYROSCOPE_WALL_COLLECT_CPU_TIME` | Set to `true` to also send CPU time.                                                                                                                                                                                                                                                                  |
+
 ## Image cache
 
 | Variable                       | Purpose                                                                                                                                                                                                                                        |

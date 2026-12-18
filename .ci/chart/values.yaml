@@ -66,6 +66,11 @@ mononen-library-chart:
             # Prometheus metrics on their own port, which the ingress does not route.
             - name: AURRAL_METRICS_PORT
               value: "9464"
+            # Continuous wall-clock, CPU and heap profiles of the server and background workers.
+            - name: PYROSCOPE_SERVER_ADDRESS
+              value: http://pyroscope.monitoring.svc.cluster.local:4040
+            - name: PYROSCOPE_WALL_COLLECT_CPU_TIME
+              value: "true"
             - name: AURRAL_PUBLIC_URL
               value: https://aurral.adoah.dev
             # Library on the shared media CephFS share (uid/gid 568, like the *arr apps).

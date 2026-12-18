@@ -44,6 +44,8 @@ await build({
         format: "es",
         entryFileNames: "[name].mjs",
         chunkFileNames: "[name]-[hash].mjs",
+        // Keep function names: profiles and stack traces name the functions in the bundle.
+        minify: { compress: true, mangle: false, codegen: true },
       },
     },
   },

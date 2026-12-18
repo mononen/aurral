@@ -2,6 +2,7 @@ import { setPlaybackActive } from "./playbackActivity.ts";
 import { MEDIA_WORKER_GROUP, WORKER_GROUPS } from "./jobs/groups.ts";
 import { logger, safeLogDiagnostic, startLogSink } from "./logger.ts";
 import { recordUpstreamRequests } from "./metrics.ts";
+import { startProfiling } from "./profiling.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { isRecord } from "../../lib/isRecord.ts";
 import { isOwnKey } from "../../lib/ownKey.ts";
@@ -32,6 +33,7 @@ if (isMediaWorker) {
   (await import("./logs.ts")).startWorkerLogging();
 }
 recordUpstreamRequests();
+const stopProfiling = await startProfiling(group);
 
 const runtime = isMediaWorker
   ? null
@@ -148,6 +150,7 @@ async function stop() {
   if (stopping) return;
   stopping = true;
   if (runtime) await runtime.shutdownJobWorkers({ timeoutMs: 3000 });
+  await stopProfiling?.();
   process.exit(0);
 }
 

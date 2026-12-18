@@ -34,9 +34,12 @@ import { startMainLogging } from "./services/logs.ts";
 import { movePlaylistFiles } from "./services/playlistFilesystemMigration.ts";
 import { recordUpstreamRequests } from "./services/metrics.ts";
 import { startMetricsServer } from "./services/metricsServer.ts";
+import { startProfiling } from "./services/profiling.ts";
 
 startMainLogging();
 recordUpstreamRequests();
+const stopProfiling = await startProfiling("server");
+if (stopProfiling) logger.info("system", `Profiles to ${process.env.PYROSCOPE_SERVER_ADDRESS}`);
 
 process.on("uncaughtException", (error) => {
   logger.error("system", "Uncaught Exception:", error);
@@ -130,6 +133,7 @@ const gracefulShutdown = async (signal: NodeJS.Signals | "disconnect") => {
   await new Promise<void>((resolve) => {
     httpServer.close(() => resolve());
   });
+  await stopProfiling?.();
   serverOwnership.release();
   process.exit(0);
 };
