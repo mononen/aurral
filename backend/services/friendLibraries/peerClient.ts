@@ -274,6 +274,7 @@ const FORWARDED_RESPONSE_HEADERS = [
   "content-range",
   "accept-ranges",
   "x-aurral-loudness",
+  "x-aurral-true-peak",
 ];
 
 type StreamOptions = Parameters<typeof streamSubsonicAudio>[3];

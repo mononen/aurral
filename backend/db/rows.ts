@@ -13,6 +13,7 @@ export interface AudioLoudnessRow {
   mtime_ms: number;
   lufs: number;
   measured_at: number;
+  true_peak: number | null;
 }
 
 export interface AudioProfilesRow {
@@ -503,6 +504,10 @@ export interface ListenHistorySourcesRow {
   user_id: number;
   provider: string;
   account: string;
+}
+
+export interface LoudnessPendingRow {
+  file_id: number;
 }
 
 export interface MetadataProviderBudgetRow {

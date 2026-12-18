@@ -7,6 +7,7 @@ import * as v from "valibot";
 import { audioAnalysisEnabled } from "../../config/constants.ts";
 import { db } from "../../config/db-sqlite.ts";
 import type { LibraryMediaFilesRow } from "../../db/rows.ts";
+import { fileLoudness } from "../audioLoudness.ts";
 import { audioAnalysisQueue } from "../jobs/queues.ts";
 import { createJobWorker, registerShutdownHandler } from "../jobs/worker.ts";
 import { playbackSignal } from "../playbackActivity.ts";
@@ -39,6 +40,21 @@ const batch = db.prepare<[number, number], FileRow>(`
   GROUP BY c.file_id ORDER BY max(c.played) DESC,c.file_id DESC LIMIT ?`);
 const update = db.prepare<[number, Buffer | null, number, string, number, number | null]>(`
  UPDATE audio_profiles SET bpm=?, features=? WHERE bpm IS NULL AND file_id IN
+ (SELECT id FROM library_media_files WHERE id=? AND path=? AND size=? AND mtime_ms IS ?)`);
+const loudnessBatch = db.prepare<[number, number], Omit<FileRow, "duration_ms">>(`
+  WITH recent AS (SELECT track_id FROM play_events ORDER BY id DESC LIMIT 64),
+  newest AS (SELECT file_id FROM loudness_pending ORDER BY file_id DESC LIMIT ?),
+  choices AS (
+    SELECT f.id AS file_id, 1 AS played FROM recent r
+      CROSS JOIN library_media_files f ON f.track_id=r.track_id
+      CROSS JOIN loudness_pending p ON p.file_id=f.id
+    UNION ALL SELECT file_id, 0 FROM newest
+  )
+  SELECT f.id,f.path,f.size,f.mtime_ms
+  FROM choices c JOIN library_media_files f ON f.id=c.file_id
+  GROUP BY c.file_id ORDER BY max(c.played) DESC,c.file_id DESC LIMIT ?`);
+const loudnessMeasured = db.prepare<[number, string, number, number | null]>(`
+ DELETE FROM loudness_pending WHERE file_id IN
  (SELECT id FROM library_media_files WHERE id=? AND path=? AND size=? AND mtime_ms IS ?)`);
 const commitUpdates = db.transaction((items: PendingUpdate[]) => {
   for (const { bpm, features, file } of items) {
@@ -284,6 +300,30 @@ async function analyzeBatch(
   }
 }
 
+async function measureLoudnessBatch(
+  count: number,
+  signal: AbortSignal,
+  budget: () => number | null,
+): Promise<AnalysisSchedule> {
+  const files = loudnessBatch.all(count, count);
+  if (files.length === 0) return retryLater;
+  const deadline = performance.now() + 5 * 60_000;
+  let pendingDelayMs = 0;
+  for (const file of files) {
+    signal.throwIfAborted();
+    if (performance.now() + pendingDelayMs >= deadline) break;
+    const next = await waitForCooldown(pendingDelayMs, budget, signal);
+    if (next.share === null) return resourceRetry;
+    pendingDelayMs = next.remainingDelay;
+    const start = performance.now();
+    // A file ffmpeg can't measure leaves the queue too. Playback measures it again on request.
+    await fileLoudness(file.path, { measureAtLowCpuPriority: true });
+    loudnessMeasured.run(file.id, file.path, file.size, file.mtime_ms);
+    pendingDelayMs += analysisDelay(next.share, performance.now() - start, 0, null);
+  }
+  return { delayMs: pendingDelayMs };
+}
+
 async function updateGroups(
   changes: number,
   share: number,
@@ -337,7 +377,7 @@ export async function indexBatch(
   let worker: Worker | undefined;
   try {
     if (refresh) return await updateGroups(refresh.changes, share, stop, budget);
-    if (!first) return retryLater;
+    if (!first) return await measureLoudnessBatch(count, stop, budget);
     worker = acquireWorker();
     const outcome = await analyzeBatch(
       worker,

@@ -24,11 +24,14 @@ export function createSmartRepeat(
   let count = 0;
   let playback: ReturnType<typeof playJukebox> | undefined;
   let volume = 1;
+  let levelAboveFull = 1;
 
-  function setVolume(level: number) {
+  /** `level` fits the element's 0 to 1 range; the jukebox's own gain node also applies `boost`. */
+  function setVolume(level: number, boost = levelAboveFull) {
     volume = level;
+    levelAboveFull = boost;
     node.volume = level;
-    if (prepared) prepared.view.output.gain.value = node.muted ? 0 : level;
+    if (prepared) prepared.view.output.gain.value = node.muted ? 0 : level * boost;
   }
 
   function stop() {

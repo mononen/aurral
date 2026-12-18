@@ -40,7 +40,7 @@ export const corsHeaders = createMiddleware<AppEnv>(async (c, next) => {
   c.res.headers.set("Access-Control-Allow-Origin", allowOrigin);
   c.res.headers.set(
     "Access-Control-Expose-Headers",
-    "Content-Range, Content-Disposition, X-Aurral-Loudness",
+    "Content-Range, Content-Disposition, X-Aurral-Loudness, X-Aurral-True-Peak",
   );
   if (c.req.method !== "OPTIONS") return next();
   c.res.headers.set("Access-Control-Allow-Methods", "GET,HEAD,PUT,PATCH,POST,DELETE");

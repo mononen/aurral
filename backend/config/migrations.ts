@@ -1890,6 +1890,42 @@ const addPluginUserTables: Migration = (db) => {
   `);
 };
 
+const queueLoudnessMeasurements: Migration = (db) => {
+  if (
+    !db.prepare("SELECT 1 FROM pragma_table_info('audio_loudness') WHERE name = 'true_peak'").get()
+  ) {
+    db.exec("ALTER TABLE audio_loudness ADD COLUMN true_peak REAL");
+  }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS loudness_pending (
+      file_id INTEGER PRIMARY KEY REFERENCES library_media_files(id) ON DELETE CASCADE
+    );
+    INSERT OR IGNORE INTO loudness_pending(file_id)
+      SELECT f.id FROM library_media_files f
+      WHERE f.available=1 AND f.source IN ('aurral','readonly','flow')
+        AND NOT EXISTS (
+          SELECT 1 FROM audio_loudness l
+          WHERE l.path=f.path AND l.size=f.size AND l.mtime_ms=CAST(f.mtime_ms AS INTEGER)
+            AND l.true_peak IS NOT NULL
+        );
+    CREATE TRIGGER IF NOT EXISTS queue_loudness AFTER INSERT ON library_media_files
+    WHEN NEW.available=1 AND NEW.source IN ('aurral','readonly','flow')
+    BEGIN
+      INSERT OR IGNORE INTO loudness_pending(file_id) VALUES (NEW.id);
+    END;
+    CREATE TRIGGER IF NOT EXISTS requeue_loudness
+    AFTER UPDATE OF path, size, mtime_ms, available, source ON library_media_files
+    WHEN NEW.path IS NOT OLD.path OR NEW.size IS NOT OLD.size
+      OR NEW.mtime_ms IS NOT OLD.mtime_ms OR NEW.available IS NOT OLD.available
+      OR NEW.source IS NOT OLD.source
+    BEGIN
+      DELETE FROM loudness_pending WHERE file_id = OLD.id;
+      INSERT INTO loudness_pending(file_id)
+        SELECT NEW.id WHERE NEW.available=1 AND NEW.source IN ('aurral','readonly','flow');
+    END;
+  `);
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1972,6 +2008,7 @@ export const migrations: Migration[] = [
   rememberExcludedScrobbles,
   rememberEditorialImpressions,
   addPluginUserTables,
+  queueLoudnessMeasurements,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

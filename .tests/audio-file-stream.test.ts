@@ -114,12 +114,17 @@ test("a loudness request settles if the client disconnects during measurement", 
 });
 
 test("a HEAD request reports the file's measured loudness, and a changed file is measured again", async () => {
-  const loudness = async (file: string) =>
-    Number((await get(file, { method: "HEAD" })).response.headers.get("x-aurral-loudness"));
+  const header = async (file: string, name: string) =>
+    Number((await get(file, { method: "HEAD" })).response.headers.get(name));
+  const loudness = (file: string) => header(file, "x-aurral-loudness");
   const loud = await loudness("loud.wav");
   const quiet = await loudness("quiet.wav");
   assert.ok(Math.abs(loud - quiet - 20) < 0.5, `loud ${loud}, quiet ${quiet}`);
-  assert.equal((await get("loud.wav")).response.headers.get("x-aurral-loudness"), null);
+  assert.ok(Math.abs((await header("loud.wav", "x-aurral-true-peak")) + 6) < 0.5);
+  assert.ok(Math.abs((await header("quiet.wav", "x-aurral-true-peak")) + 26) < 0.5);
+  const plain = (await get("loud.wav")).response.headers;
+  assert.equal(plain.get("x-aurral-loudness"), null);
+  assert.equal(plain.get("x-aurral-true-peak"), null);
 
   await fs.writeFile(path.join(dir, "quiet.wav"), sineWav(0.5, 4));
   assert.ok(Math.abs((await loudness("quiet.wav")) - loud) < 0.5);

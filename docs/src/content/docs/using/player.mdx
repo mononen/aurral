@@ -61,4 +61,4 @@ If another device saved a newer queue, choose **Pick up from** in the player. Su
 
 ## Volume leveling
 
-**Volume leveling** (**Settings > Listening**) keeps loud and quiet tracks at a consistent loudness without needing ReplayGain tags — Aurral measures each track the first time it plays and remembers it. It's on by default per device. (iOS and iPadOS browsers don't allow web pages to adjust audio volume, so it has no effect there.)
+**Volume leveling** (**Settings > Listening**) keeps loud and quiet tracks at a consistent loudness without needing ReplayGain tags — Aurral measures Library tracks in the background after you add them, measures any other track the first time it plays, and remembers the result. A track that starts before its measurement arrives fades to its level. In Chrome, Edge, and other Chromium browsers, quiet tracks also get louder, but only until their peaks reach −1 dBTP, so they never clip. Safari, Firefox, and servers on a different address than the app only turn loud tracks down. It's on by default per device. (iOS and iPadOS browsers don't allow web pages to adjust audio volume, so it has no effect there.)

@@ -1,6 +1,7 @@
 import { createBlendPlayback, type BlendPlayback, type Transition } from "./blendPlayback.ts";
 import { createSmartRepeat, type SmartRepeatView } from "./smartRepeat/player.ts";
 import { createPlayTracker } from "./playTracker.ts";
+import { canBoostElement, createElementBoost } from "./elementBoost.ts";
 import { API_BASE_URL } from "./api/core.ts";
 
 type AudioSnapshot = {
@@ -74,7 +75,7 @@ type PreloadEntry = {
 
 type Loudness = {
   controller: AbortController;
-  lufs: Promise<number | null>;
+  gain: Promise<number | null>;
 };
 
 const IDLE_SNAPSHOT: AudioSnapshot = {
@@ -86,12 +87,26 @@ const IDLE_SNAPSHOT: AudioSnapshot = {
 };
 
 const LEVELING_TARGET_LUFS = -14;
+const LEVELING_TRUE_PEAK_CEILING_DBTP = -1;
 const LOUDNESS_HEADER = "X-Aurral-Loudness";
+const TRUE_PEAK_HEADER = "X-Aurral-True-Peak";
+const LATE_LEVELING_STEPS = 20;
+const LATE_LEVELING_STEP_MS = 75;
 const HAVE_METADATA = 1;
 const PREVIEW_START_SECONDS = 5;
 
-export function levelingGain(lufs: number) {
-  return Math.min(1, 10 ** ((LEVELING_TARGET_LUFS - lufs) / 20));
+/** Quiet tracks get louder only until their true peak reaches the ceiling, so boost never clips. */
+export function levelingGain(lufs: number, truePeakDbtp: number | null) {
+  const gain = 10 ** ((LEVELING_TARGET_LUFS - lufs) / 20);
+  if (gain <= 1) return gain;
+  if (truePeakDbtp === null) return 1;
+  const headroom = 10 ** ((LEVELING_TRUE_PEAK_CEILING_DBTP - truePeakDbtp) / 20);
+  return Math.max(1, Math.min(gain, headroom));
+}
+
+function headerNumber(response: Response, name: string) {
+  const value = Number.parseFloat(response.headers.get(name) ?? "");
+  return Number.isFinite(value) ? value : null;
 }
 
 function isOwnStream(src: string) {
@@ -120,23 +135,24 @@ function sameSnapshot<T extends Record<string, unknown>>(a: T, b: T) {
 
 function fetchLoudness(src: string): Loudness {
   const controller = new AbortController();
-  const lufs = fetch(src, {
+  const gain = fetch(src, {
     method: "HEAD",
     credentials: "same-origin",
     redirect: "manual",
     signal: controller.signal,
   })
     .then((response) => {
-      const value = Number.parseFloat(response.headers.get(LOUDNESS_HEADER) ?? "");
-      return Number.isFinite(value) ? value : null;
+      const lufs = headerNumber(response, LOUDNESS_HEADER);
+      return lufs === null ? null : levelingGain(lufs, headerNumber(response, TRUE_PEAK_HEADER));
     })
     .catch(() => null);
-  return { controller, lufs };
+  return { controller, gain };
 }
 
 export function createAudioEngine(createNode: () => HTMLAudioElement = () => new Audio()) {
   const node = createNode();
   const outputNode: OutputCapableAudio = node;
+  const boost = createElementBoost(outputNode, canBoostElement(outputNode, API_BASE_URL));
   node.preload = "auto";
   if (typeof node.setAttribute === "function") {
     node.setAttribute("x-webkit-airplay", "allow");
@@ -161,7 +177,8 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
   const listeners = new Set<() => void>();
   const seekListeners = new Set<() => void>();
   const outputListeners = new Set<() => void>();
-  const loudnessCache = new Map<string, number>();
+  const levelingGains = new Map<string, number>();
+  let levelingRamp: ReturnType<typeof setInterval> | undefined;
 
   const emitSeek = () => {
     for (const listener of seekListeners) listener();
@@ -193,16 +210,17 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     for (const listener of listeners) listener();
   };
 
-  const volumeFor = (entry: AudioEntry) => volume * (leveling ? (entry.gain ?? 1) : 1);
-
   const applyVolume = () => {
-    smart.setVolume(current ? volumeFor(current) : volume);
+    const level = current && leveling ? (current.gain ?? 1) : 1;
+    const levelAboveFull = Math.max(1, level);
+    smart.setVolume(volume * Math.min(1, level), levelAboveFull);
+    boost.setGain(levelAboveFull);
     mix?.setVolume(muted ? 0 : volume);
   };
 
   const rememberLoudness = (src: string, loudness: Loudness) => {
-    void loudness.lufs.then((lufs) => {
-      if (lufs !== null) loudnessCache.set(src, lufs);
+    void loudness.gain.then((gain) => {
+      if (gain !== null) levelingGains.set(src, gain);
       if (current?.loudness === loudness) current.loudness = null;
       if (preloaded?.loudness === loudness) preloaded.loudness = null;
     });
@@ -210,15 +228,43 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
 
   const requestLoudness = (entry: { src: string; loudness: Loudness | null }) => {
     if (!leveling || entry.loudness || !isOwnStream(entry.src)) return;
-    if (loudnessCache.has(entry.src)) return;
+    if (levelingGains.has(entry.src)) return;
     entry.loudness = fetchLoudness(entry.src);
     rememberLoudness(entry.src, entry.loudness);
   };
 
+  const stopLevelingRamp = () => {
+    clearInterval(levelingRamp);
+    levelingRamp = undefined;
+  };
+
+  const rampLevelingGain = (entry: AudioEntry, target: number) => {
+    stopLevelingRamp();
+    const from = entry.gain ?? 1;
+    let step = 0;
+    levelingRamp = setInterval(() => {
+      if (current !== entry) {
+        stopLevelingRamp();
+        return;
+      }
+      step += 1;
+      entry.gain =
+        step < LATE_LEVELING_STEPS
+          ? from * (target / from) ** (step / LATE_LEVELING_STEPS)
+          : target;
+      if (step >= LATE_LEVELING_STEPS) stopLevelingRamp();
+      applyVolume();
+    }, LATE_LEVELING_STEP_MS);
+  };
+
   const levelWhenKnown = (entry: AudioEntry) => {
-    void entry.loudness?.lufs.then((lufs) => {
-      if (lufs === null || current !== entry || entry.started) return;
-      entry.gain = levelingGain(lufs);
+    void entry.loudness?.gain.then((target) => {
+      if (target === null || current !== entry) return;
+      if (entry.started) {
+        rampLevelingGain(entry, target);
+        return;
+      }
+      entry.gain = target;
       applyVolume();
     });
   };
@@ -226,6 +272,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
   const attemptPlay = (entry: AudioEntry): Promise<AudioPlayAttemptResult> => {
     const attempt = ++playAttempt;
     let request: Promise<void>;
+    boost.resume();
     try {
       request = node.play();
     } catch (error) {
@@ -441,8 +488,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
 
   async function mixGain(src: string, loudness: Loudness | null) {
     if (!leveling) return 1;
-    const level = loudnessCache.get(src) ?? (await loudness?.lufs);
-    return level == null ? 1 : levelingGain(level);
+    return levelingGains.get(src) ?? (await loudness?.gain) ?? 1;
   }
 
   function startMix(canTranscode: boolean) {
@@ -519,7 +565,6 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     const src = options.fullPreviewSrc ?? options.src;
     const onPlayed = options.isPreview && !options.fullPreviewSrc ? undefined : options.onPlayed;
     const autoplay = options.autoplay ?? true;
-    const cachedLufs = loudnessCache.get(src);
     return {
       fallbackSrc: options.fullPreviewSrc ? options.src : undefined,
       src,
@@ -531,7 +576,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
       playing: false,
       started: false,
       handlers: { onEnd, onStart, onPlayed, onLoadError, onPlayBlocked },
-      gain: cachedLufs === undefined ? null : levelingGain(cachedLufs),
+      gain: levelingGains.get(src) ?? null,
       loudness: takeLoudnessFor(src),
       tracker: createPlayTracker(),
     };
@@ -563,6 +608,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     async setSinkId(nextSinkId: string) {
       if (typeof outputNode.setSinkId !== "function") return false;
       await outputNode.setSinkId(nextSinkId);
+      await boost.setSinkId(nextSinkId);
       updateOutputSnapshot({ sinkId: nextSinkId });
       syncRepeat();
       return true;
@@ -720,6 +766,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
       }
     },
     unload() {
+      stopLevelingRamp();
       stopMix();
       smart.setTrack(null);
       discardPreload();

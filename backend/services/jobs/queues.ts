@@ -247,7 +247,8 @@ export const playEventQueue = defineQueue<v.InferOutput<typeof playEventDelivery
 export const audioAnalysisQueue = defineQueue<{ waitingForResources?: boolean }>({
   name: "audio-analysis",
   label: "Audio analysis",
-  description: "Analyzes tempo and sound for Library mixes, song radio and Autoplay.",
+  description:
+    "Analyzes tempo and sound for Library mixes, song radio and Autoplay, and loudness for volume leveling.",
   group: WORKER_GROUP,
   leaseMs: HOUR,
   maxAttempts: 3,

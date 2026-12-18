@@ -67,6 +67,7 @@ export const API_FEATURES = [
   DESKTOP_API_FEATURE,
   DESKTOP_HUB_SIGN_IN_FEATURE,
   DESKTOP_OIDC_SIGN_IN_FEATURE,
+  "loudnessPeak",
 ] as const;
 
 export type ApiFeature = (typeof API_FEATURES)[number];

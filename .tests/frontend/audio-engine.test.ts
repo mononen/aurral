@@ -1,7 +1,7 @@
 import { InfiniteBeats } from "../../frontend/src/utils/smartRepeat/plan.ts";
 import * as preparation from "../../frontend/src/utils/smartRepeat/prepare.ts";
 import assert from "node:assert/strict";
-import { test, vi } from "vite-plus/test";
+import { test, vi, type TestContext } from "vite-plus/test";
 import {
   createAudioEngine,
   flacFallback,
@@ -328,11 +328,15 @@ function stubDeferredLoudness(t: import("vite-plus/test").TestContext) {
         );
       }),
   );
-  return { answers, levelled: 0.5 * levelingGain(-6) };
+  return { answers, levelled: 0.5 * levelingGain(-6, null) };
 }
 
-test("a queued track is levelled only when its loudness arrives before it plays", async (t) => {
+test("a queued track is levelled at once before it plays and fades to its level after", async (t) => {
   const { answers, levelled } = stubDeferredLoudness(t);
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  t.onTestFinished(() => {
+    vi.useRealTimers();
+  });
 
   for (const [answeredAt, volume] of [
     ["before the track loads", levelled],
@@ -362,6 +366,12 @@ test("a queued track is levelled only when its loudness arrives before it plays"
 
     assert.equal(answers.length, 2, answeredAt);
     assert.equal(active.volume, volume, answeredAt);
+    vi.advanceTimersByTime(750);
+    if (answeredAt === "after it started") {
+      assert.ok(active.volume < 0.5 && active.volume > levelled, answeredAt);
+      vi.advanceTimersByTime(750);
+    }
+    assert.equal(active.volume, levelled, answeredAt);
   }
 });
 
@@ -435,7 +445,7 @@ test("repeat-one retries loudness after a failed HEAD request", async (t) => {
     if (calls === 1) return Promise.reject(new Error("offline"));
     return Promise.resolve(new Response(null, { headers: { "X-Aurral-Loudness": "-6.0" } }));
   });
-  const levelled = 0.5 * levelingGain(-6);
+  const levelled = 0.5 * levelingGain(-6, null);
   const src = "https://aurral.test/api/tracks/retry";
   const { engine, nodes } = setup();
   engine.setLeveling(true);
@@ -535,6 +545,107 @@ test("audio engine switches output sinks and reports failure without corrupting 
   assert.equal(engine.getOutputSnapshot().sinkId, "");
   assert.deepEqual(node.sinkCalls, ["dac-1", "gone-device", ""]);
   unsubscribe();
+});
+
+test("leveling raises a quiet track toward -14 LUFS only until its true peak reaches -1 dBTP", () => {
+  assert.equal(levelingGain(-14, -1), 1);
+  assert.equal(levelingGain(-20, -10), 10 ** (6 / 20));
+  assert.equal(levelingGain(-20, -4), 10 ** (3 / 20));
+  assert.equal(levelingGain(-20, 0), 1);
+  assert.equal(levelingGain(-20, null), 1);
+  assert.equal(levelingGain(-8, 2), 10 ** (-6 / 20));
+});
+
+class FakeAudioContext {
+  static created: FakeAudioContext[] = [];
+  state = "suspended";
+  destination = {};
+  gain = { value: 1 };
+  routed: unknown[] = [];
+
+  constructor() {
+    FakeAudioContext.created.push(this);
+  }
+  async resume() {
+    this.state = "running";
+  }
+  async close() {
+    this.state = "closed";
+  }
+  createGain() {
+    return { gain: this.gain, connect: (next: unknown) => next };
+  }
+  createMediaElementSource(node: unknown) {
+    this.routed.push(node);
+    return { connect: (next: unknown) => next };
+  }
+}
+
+class SinkingAudioContext extends FakeAudioContext {
+  sinkIds: string[] = [];
+  async setSinkId(id: string) {
+    this.sinkIds.push(id);
+  }
+}
+
+class OutputAudio extends FakeAudio {
+  sinkId = "dac-1";
+  crossOrigin: string | null = null;
+  async setSinkId(id: string) {
+    this.sinkId = id;
+  }
+}
+
+function stubLoudnessBySrc(t: TestContext) {
+  stubBrowserWindow(t);
+  const quiet = { "X-Aurral-Loudness": "-20.0", "X-Aurral-True-Peak": "-10.0" };
+  const loud = { "X-Aurral-Loudness": "-8.0", "X-Aurral-True-Peak": "0.5" };
+  vi.stubGlobal("fetch", (url: string) =>
+    Promise.resolve(new Response(null, { headers: url.endsWith("/quiet") ? quiet : loud })),
+  );
+  FakeAudioContext.created = [];
+}
+
+test("a quiet track plays above full volume through Web Audio on the selected output", async (t) => {
+  stubLoudnessBySrc(t);
+  vi.stubGlobal("AudioContext", SinkingAudioContext);
+  const node = new OutputAudio();
+  const engine = createAudioEngine(() => node as unknown as HTMLAudioElement);
+  engine.setLeveling(true);
+  engine.setVolume(0.5);
+
+  engine.load({ src: "https://aurral.test/api/tracks/quiet" });
+  await flushPromises();
+  const [context] = FakeAudioContext.created;
+  assert.ok(context instanceof SinkingAudioContext);
+  assert.equal(node.volume, 0.5);
+  assert.equal(context.gain.value, 10 ** (6 / 20));
+  assert.deepEqual(context.routed, [node]);
+  assert.deepEqual(context.sinkIds, ["dac-1"]);
+  assert.equal(node.crossOrigin, "anonymous");
+
+  await engine.setSinkId("dac-2");
+  assert.deepEqual(context.sinkIds, ["dac-1", "dac-2"]);
+
+  engine.load({ src: "https://aurral.test/api/tracks/loud" });
+  await flushPromises();
+  assert.equal(context.gain.value, 1);
+  assert.equal(node.volume, 0.5 * 10 ** (-6 / 20));
+  assert.equal(FakeAudioContext.created.length, 1);
+});
+
+test("a quiet track stays at full volume where Web Audio can't follow the selected output", async (t) => {
+  stubLoudnessBySrc(t);
+  vi.stubGlobal("AudioContext", FakeAudioContext);
+  const node = new OutputAudio();
+  const engine = createAudioEngine(() => node as unknown as HTMLAudioElement);
+  engine.setLeveling(true);
+  engine.setVolume(0.5);
+
+  engine.load({ src: "https://aurral.test/api/tracks/quiet" });
+  await flushPromises();
+  assert.equal(FakeAudioContext.created.length, 0);
+  assert.equal(node.volume, 0.5);
 });
 
 test("audio engine tracks Safari AirPlay availability and wireless target state", () => {

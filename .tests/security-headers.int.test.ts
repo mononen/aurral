@@ -48,6 +48,7 @@ test("CORS allows only the hosted app, the desktop app, and configured origins o
     const allowed = await fetch(url, { headers: { Origin: origin } });
     assert.equal(allowed.headers.get("access-control-allow-origin"), origin);
     assert.match(allowed.headers.get("access-control-expose-headers") || "", /X-Aurral-Loudness/);
+    assert.match(allowed.headers.get("access-control-expose-headers") || "", /X-Aurral-True-Peak/);
     assert.match(allowed.headers.get("vary") || "", /Origin/);
 
     const preflight = await fetch(url, {
