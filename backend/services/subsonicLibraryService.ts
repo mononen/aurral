@@ -37,7 +37,11 @@ import { getLibraryArtwork } from "./libraryArtwork.ts";
 import { buildImageProxyUrl, warmPublicImageUrl } from "./imageProxyService.ts";
 import { downloadTracker } from "./downloadJobs/downloadTracker.ts";
 import type { DownloadJob } from "./downloadJobs/downloadTracker.ts";
-import type { StaticPlaylist, StaticPlaylistUpdates } from "./playlists/flowPlaylistConfig.ts";
+import type {
+  FlowConfig,
+  StaticPlaylist,
+  StaticPlaylistUpdates,
+} from "./playlists/flowPlaylistConfig.ts";
 import type { PlaylistTrack, PlaylistTrackInput } from "./playlists/playlistTracks.ts";
 import { flowPlaylistConfig, isSyncedStaticPlaylist } from "./playlists/flowPlaylistConfig.ts";
 import { listPlaylistMembers } from "./playlists/playlistMembers.ts";
@@ -1575,13 +1579,26 @@ const trackFromJob = (job: DownloadJob | null | undefined) => {
   );
 };
 
-const resolvePlaylistSong = (user: PlaylistViewer, value: string) => {
+// Batch callers pass one map per viewer: their songs come from few playlists, and loading a
+// large playlist once per song blocked the event loop for seconds.
+type PlaylistsSeen = Map<string, FlowConfig | StaticPlaylist | null>;
+
+const resolvePlaylistSong = (
+  user: PlaylistViewer,
+  value: string,
+  playlistsSeen: PlaylistsSeen = new Map(),
+) => {
   const parsed = parseId(value);
   if (!parsed || !["flow-song", "shared-song"].includes(parsed.kind)) return null;
   const separator = parsed.key.indexOf(":");
   if (separator < 1) return null;
   const kind = parsed.kind === "flow-song" ? "flow" : "shared";
-  const playlist = playlistFromId(user, idFor(kind, parsed.key.slice(0, separator)));
+  const playlistId = idFor(kind, parsed.key.slice(0, separator));
+  let playlist = playlistsSeen.get(playlistId);
+  if (playlist === undefined) {
+    playlist = playlistFromId(user, playlistId);
+    playlistsSeen.set(playlistId, playlist);
+  }
   if (!playlist) return null;
   const job = jobForPlaylistSongKey(playlist, parsed.kind, parsed.key.slice(separator + 1));
   if (!playlistOwnsJob(playlist, job) && job?.playlistType !== "library") return null;
@@ -1602,8 +1619,9 @@ const resolveSubsonicTracks = (user: SubsonicUser, values: readonly string[]) =>
   );
   const songRequests: { index: number; parsed: { kind: "song"; key: string; albumId?: number } }[] =
     [];
+  const playlistsSeen: PlaylistsSeen = new Map();
   for (const [index, value] of values.entries()) {
-    const playlistSong = resolvePlaylistSong(user, value);
+    const playlistSong = resolvePlaylistSong(user, value, playlistsSeen);
     if (playlistSong) {
       results[index] = playlistSong;
       continue;
@@ -1703,11 +1721,15 @@ const libraryStarRows = <T extends StarKey>(
   user: PlaylistViewer | ((row: T) => PlaylistViewer),
   rows: T[],
 ) => {
+  // A per-row viewer can differ from row to row, so only a single viewer shares lookups.
+  const playlistsSeen: PlaylistsSeen | undefined =
+    typeof user === "function" ? undefined : new Map();
   const playlistSongs = rows.map((row) =>
     ["flow-song", "shared-song"].includes(row.entity_kind)
       ? resolvePlaylistSong(
           typeof user === "function" ? user(row) : user,
           idFor(row.entity_kind, row.entity_key),
+          playlistsSeen,
         )
       : null,
   );
